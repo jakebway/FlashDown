@@ -55,6 +55,8 @@ struct BrowserScreen: View {
     @EnvironmentObject var store: BrowserStore
     @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var app: AppState
+    @EnvironmentObject var settings: AppSettings
+    @Environment(\.stripInset) private var strip
 
     @State private var showTabs = false
     @State private var showLibrary = false
@@ -63,26 +65,71 @@ struct BrowserScreen: View {
     @State private var finding = false
     @State private var findText = ""
 
+    private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
+
     var body: some View {
         VStack(spacing: 0) {
-            AddressBar(tab: tab)
+            if !hidden {
+                AddressBar(tab: tab)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+            }
             ZStack(alignment: .top) {
                 Theme.bg
                 WebContainer(webView: tab.webView)
+                    .padding(.trailing, settings.fillStrip ? 0 : strip)
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
                         .tint(Theme.bolt)
                         .scaleEffect(x: 1, y: 0.6)
                 }
+                if hidden {
+                    VStack {
+                        Spacer()
+                        miniPill
+                    }
+                    .padding(.bottom, 10)
+                    .transition(.opacity)
+                }
             }
             if finding { findBar }
-            bottomBar
+            if !hidden {
+                bottomBar
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
         }
+        .animation(.easeInOut(duration: 0.22), value: hidden)
+        .ignoresSafeArea(.container, edges: hidden ? .bottom : [])
         .sheet(isPresented: $showTabs) { TabsView() }
         .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
         .sheet(isPresented: $showFiles) { PageFilesSheet(tab: tab) }
         .sheet(item: $share) { item in ShareSheet(items: item.items) }
+    }
+
+    /// The small floating bar shown while the full bars are tucked away. Tap it (or scroll up) to bring them back.
+    private var miniPill: some View {
+        Button { tab.setChrome(hidden: false) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: tab.url?.scheme == "https" ? "lock.fill" : "globe").font(.system(size: 11))
+                Text(host).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+                if tab.fileCount > 0 {
+                    Image(systemName: "bolt.fill").font(.system(size: 11)).foregroundStyle(Theme.bolt)
+                }
+                if downloads.totalSpeed > 0 {
+                    Text(Fmt.speed(downloads.totalSpeed)).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.blue)
+                }
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.ultraThinMaterial, in: Capsule())
+            .overlay(Capsule().stroke(Theme.stroke))
+            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+        }
+    }
+
+    private var host: String {
+        guard let u = tab.url, let h = u.host else { return "FlashDown" }
+        return h.hasPrefix("www.") ? String(h.dropFirst(4)) : h
     }
 
     private var findBar: some View {

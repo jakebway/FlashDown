@@ -115,6 +115,8 @@ final class AppSettings: ObservableObject {
     @Published var maxActive: Int { didSet { d.set(maxActive, forKey: "fd.maxActive") } }
     @Published var keepAlive: Bool { didSet { d.set(keepAlive, forKey: "fd.keepAlive") } }
     @Published var keepAwake: Bool { didSet { d.set(keepAwake, forKey: "fd.keepAwake") } }
+    @Published var fillStrip: Bool { didSet { d.set(fillStrip, forKey: "fd.fillStrip") } }
+    @Published var autoHideBars: Bool { didSet { d.set(autoHideBars, forKey: "fd.autoHide") } }
     @Published var notify: Bool { didSet { d.set(notify, forKey: "fd.notify") } }
 
     init() {
@@ -127,6 +129,8 @@ final class AppSettings: ObservableObject {
         keepAlive = d.object(forKey: "fd.keepAlive") as? Bool ?? true
         keepAwake = d.object(forKey: "fd.keepAwake") as? Bool ?? true
         notify = d.object(forKey: "fd.notify") as? Bool ?? true
+        fillStrip = d.object(forKey: "fd.fillStrip") as? Bool ?? true
+        autoHideBars = d.object(forKey: "fd.autoHide") as? Bool ?? true
     }
 }
 

@@ -160,6 +160,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var fileCount = 0
     @Published var desktopMode = false
     @Published var findFound = true
+    /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
+    @Published var chromeHidden = false
+    private var travel: CGFloat = 0
+    private var lastOffset: CGFloat = 0
+    private var lastToggle = Date.distantPast
 
     private var observers: [NSKeyValueObservation] = []
     private var lastTouch = Date.distantPast
@@ -230,7 +235,31 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             webView.observe(\.canGoForward) { [weak self] w, _ in DispatchQueue.main.async { self?.canGoForward = w.canGoForward } },
             webView.observe(\.title) { [weak self] w, _ in DispatchQueue.main.async { if let t = w.title, !t.isEmpty { self?.title = t } } },
             webView.observe(\.url) { [weak self] w, _ in DispatchQueue.main.async { self?.url = w.url; self?.store?.persist() } },
+            webView.scrollView.observe(\.contentOffset) { [weak self] sv, _ in DispatchQueue.main.async { self?.scrolled(sv) } },
         ]
+    }
+
+    /// Scrolling down tucks the bars away, scrolling up (or reaching the top) brings them back.
+    private func scrolled(_ sv: UIScrollView) {
+        let y = sv.contentOffset.y
+        let delta = y - lastOffset
+        lastOffset = y
+        guard sv.isDragging || sv.isDecelerating else { return }
+        let maxY = sv.contentSize.height - sv.bounds.height
+        if y <= 0 { setChrome(hidden: false); return }
+        if y > maxY { return }                                  // bouncing at the bottom
+        if Date().timeIntervalSince(lastToggle) < 0.45 { return }   // the page is still re-laying out
+        if delta * travel < 0 { travel = 0 }
+        travel += delta
+        if travel > 45 && y > 90 { setChrome(hidden: true) }
+        else if travel < -45 { setChrome(hidden: false) }
+    }
+
+    func setChrome(hidden: Bool) {
+        travel = 0
+        guard chromeHidden != hidden else { return }
+        chromeHidden = hidden
+        lastToggle = Date()
     }
 
     @objc private func touched(_ g: UIGestureRecognizer) { if g.state == .began { lastTouch = Date() } }
@@ -257,6 +286,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
         guard let url = target else { return }
         lastTouch = Date()        // typing an address counts as a deliberate move
+        chromeHidden = false
         webView.load(URLRequest(url: url))
     }
 
@@ -424,6 +454,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
         decisionHandler(.allow)
     }
+
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { setChrome(hidden: false) }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.scrollView.refreshControl?.endRefreshing()

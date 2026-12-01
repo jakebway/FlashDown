@@ -451,10 +451,12 @@ struct SettingsView: View {
                             .onSubmit { saveHome() }
                         Button("Set") { saveHome() }
                     }
+                    Toggle("Hide the bars while scrolling", isOn: $settings.autoHideBars)
+                    Toggle("Page fills the whole screen", isOn: $settings.fillStrip)
                     Picker("Search engine", selection: $settings.engine) {
                         ForEach(SearchEngine.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Text("Blocked \(store.blockedTotal) pop-ups and redirects so far. Ads and trackers are filtered before they load.")
+                    Text("Scroll down and the bars tuck away; scroll up, tap the small pill, or reach the top to bring them back. If the page's right edge hides behind the iPhone Duo's status area, turn off \"Page fills the whole screen\". Blocked \(store.blockedTotal) pop-ups and redirects so far.")
                         .font(.footnote).foregroundStyle(Theme.secondary)
                 } header: { Text("Browser") }
                 .listRowBackground(Theme.card)
