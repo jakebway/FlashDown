@@ -53,10 +53,10 @@ struct BrowserView: View {
 struct BrowserScreen: View {
     @ObservedObject var tab: BrowserTab
     @EnvironmentObject var store: BrowserStore
-    @EnvironmentObject var downloads: DownloadManager
     @EnvironmentObject var app: AppState
     @EnvironmentObject var settings: AppSettings
     @Environment(\.stripInset) private var strip
+    @Environment(\.bottomInset) private var bottomInset
 
     @State private var showTabs = false
     @State private var showLibrary = false
@@ -88,7 +88,7 @@ struct BrowserScreen: View {
                         Spacer()
                         miniPill
                     }
-                    .padding(.bottom, 10)
+                    .padding(.bottom, 10 + bottomInset)
                     .transition(.opacity)
                 }
             }
@@ -99,7 +99,6 @@ struct BrowserScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.22), value: hidden)
-        .ignoresSafeArea(.container, edges: hidden ? .bottom : [])
         .sheet(isPresented: $showTabs) { TabsView() }
         .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
         .sheet(isPresented: $showFiles) { PageFilesSheet(tab: tab) }
@@ -115,9 +114,7 @@ struct BrowserScreen: View {
                 if tab.fileCount > 0 {
                     Image(systemName: "bolt.fill").font(.system(size: 11)).foregroundStyle(Theme.bolt)
                 }
-                if downloads.totalSpeed > 0 {
-                    Text(Fmt.speed(downloads.totalSpeed)).font(.system(size: 11, weight: .bold)).foregroundStyle(Theme.blue)
-                }
+                SpeedText(font: .system(size: 11, weight: .bold))
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8)
@@ -167,16 +164,7 @@ struct BrowserScreen: View {
                 }
                 .frame(maxWidth: .infinity, minHeight: 44)
             }
-            Button { app.openDownloads() } label: {
-                VStack(spacing: 1) {
-                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 21))
-                        .foregroundStyle(downloads.totalSpeed > 0 ? Theme.blue : .white)
-                    if downloads.totalSpeed > 0 {
-                        Text(Fmt.speed(downloads.totalSpeed)).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.blue)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44)
-            }
+            Button { app.openDownloads() } label: { DownloadsButtonLabel() }
             Button {
                 tab.takeSnapshot()
                 showTabs = true
@@ -191,6 +179,7 @@ struct BrowserScreen: View {
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 6)
+        .padding(.bottom, bottomInset)
         .background(Theme.card.ignoresSafeArea(edges: .bottom))
         .overlay(alignment: .top) { Rectangle().fill(Theme.stroke).frame(height: 1) }
     }
@@ -237,6 +226,31 @@ struct BrowserScreen: View {
         } label: {
             Image(systemName: "ellipsis.circle").font(.system(size: 21))
                 .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+}
+
+/// Small leaf views that watch the download manager, so the toolbar and its menu don't redraw every second.
+struct DownloadsButtonLabel: View {
+    @EnvironmentObject var dm: DownloadManager
+    var body: some View {
+        VStack(spacing: 1) {
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 21))
+                .foregroundStyle(dm.totalSpeed > 0 ? Theme.blue : .white)
+            if dm.totalSpeed > 0 {
+                Text(Fmt.speed(dm.totalSpeed)).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.blue)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
+
+struct SpeedText: View {
+    let font: Font
+    @EnvironmentObject var dm: DownloadManager
+    var body: some View {
+        if dm.totalSpeed > 0 {
+            Text(Fmt.speed(dm.totalSpeed)).font(font).foregroundStyle(Theme.blue)
         }
     }
 }

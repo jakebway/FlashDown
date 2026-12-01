@@ -3,10 +3,16 @@ import SwiftUI
 /// How much room the system reserves on one side (the iPhone Duo's status strip). The app draws under it, so the
 /// page fills the whole screen like Safari, and only the controls that could hit the camera corner step around it.
 private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct BottomInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
     var stripInset: CGFloat {
         get { self[StripInsetKey.self] }
         set { self[StripInsetKey.self] = newValue }
+    }
+    /// The home-indicator height. The app draws under every system area, so the bottom bar adds this itself.
+    var bottomInset: CGFloat {
+        get { self[BottomInsetKey.self] }
+        set { self[BottomInsetKey.self] = newValue }
     }
 }
 
@@ -18,10 +24,14 @@ struct RootView: View {
         GeometryReader { geo in
             let side = max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing)
             content
+                .padding(.top, geo.safeAreaInsets.top)
                 .environment(\.stripInset, side)
-                .frame(width: geo.size.width, height: geo.size.height)
+                .environment(\.bottomInset, geo.safeAreaInsets.bottom)
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        .ignoresSafeArea(.container, edges: .horizontal)
+        // Draw under EVERY system area (status strip, status bar, home indicator): the page gets the whole screen.
+        // The top and bottom insets are added back by hand where controls need them.
+        .ignoresSafeArea(.container, edges: .all)
         .background(Theme.bg.ignoresSafeArea())
         .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
         .task { await store.start() }

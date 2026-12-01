@@ -387,6 +387,8 @@ final class DownloadManager: ObservableObject {
     // MARK: Speed, saving, staying alive
 
     private func tick() {
+        // Nothing moving and nothing left on the graph: publish nothing, so no screen redraws for no reason.
+        if totalSpeed == 0, !items.contains(where: { $0.isActive }), speedHistory.allSatisfy({ $0 == 0 }) { return }
         var total = 0.0
         for i in items.indices where items[i].isActive {
             let id = items[i].id
