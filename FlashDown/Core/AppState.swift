@@ -1,4 +1,5 @@
 import SwiftUI
+import AVKit
 
 struct Toast: Identifiable {
     let id = UUID()
@@ -15,7 +16,8 @@ final class AppState: ObservableObject {
     @Published var showManager = false
     @Published var managerTab = 0           // 0 Downloads, 1 Files, 2 Settings, 3 Videos
     @Published var toast: Toast?
-    @Published var playing: PlayerItem?
+    /// The video player currently on screen (or in Picture in Picture), kept alive here.
+    var activePlayer: AVPlayerViewController?
     @Published var clipboardOffer = false
     private var lastPasteboardChange = UIPasteboard.general.changeCount
 

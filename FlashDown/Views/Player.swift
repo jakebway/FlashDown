@@ -33,10 +33,6 @@ enum Media {
 }
 
 extension AppState {
-    func play(_ url: URL, title: String, headers: [String: String] = [:]) {
-        playing = PlayerItem(url: url, title: title, headers: headers)
-    }
-
     /// Plays video and audio files in the built-in player; anything else (or a format iOS can't play) goes to `fallback`.
     func openFile(_ url: URL, fallback: @escaping (URL) -> Void) {
         guard Media.isAV(url) else { fallback(url); return }
@@ -52,46 +48,22 @@ extension AppState {
     }
 }
 
-// MARK: - Player
+// MARK: - Player (the system's own player screen, so there are no duplicate buttons)
 
-struct PlayerScreen: View {
+@MainActor
+final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
     let item: PlayerItem
-    @Environment(\.dismiss) private var dismiss
-    @State private var failure: String?
+    private(set) var player: AVPlayer?
+    private var timeObserver: Any?
+    private var statusObserver: NSKeyValueObservation?
+    private var resumed = false
+    var pip = false
+    var restoring = false
+    weak var controller: AVPlayerViewController?
 
-    var body: some View {
-        ZStack(alignment: .topLeading) {
-            Color.black.ignoresSafeArea()
-            PlayerController(item: item) { failure = $0 }
-                .ignoresSafeArea()
-            Button { dismiss() } label: {
-                Image(systemName: "xmark").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
-                    .frame(width: 40, height: 40).background(.black.opacity(0.55), in: Circle())
-            }
-            .padding(.leading, 16).padding(.top, 54)
-            if let failure {
-                VStack(spacing: 10) {
-                    Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 34)).foregroundStyle(Theme.bolt)
-                    Text("Can't play this video").font(.headline).foregroundStyle(.white)
-                    Text(failure).font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
-                    Button("Close") { dismiss() }.buttonStyle(.borderedProminent).tint(Theme.blue)
-                }
-                .padding(30)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color.black.opacity(0.85))
-            }
-        }
-        .background(Color.black.ignoresSafeArea())
-    }
-}
-
-struct PlayerController: UIViewControllerRepresentable {
-    let item: PlayerItem
-    var onFail: (String) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(item: item, onFail: onFail) }
-
-    func makeUIViewController(context: Context) -> AVPlayerViewController {
+    init(item: PlayerItem) {
+        self.item = item
+        super.init()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
         let asset: AVURLAsset
@@ -101,73 +73,96 @@ struct PlayerController: UIViewControllerRepresentable {
             asset = AVURLAsset(url: item.url, options: ["AVURLAssetHTTPHeaderFieldsKey": item.headers])
         }
         let playerItem = AVPlayerItem(asset: asset)
-        let player = AVPlayer(playerItem: playerItem)
-        let vc = AVPlayerViewController()
-        vc.player = player
+        let p = AVPlayer(playerItem: playerItem)
+        player = p
+        statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
+            let status = it.status
+            let message = it.error?.localizedDescription
+            Task { @MainActor in
+                guard let self = self else { return }
+                if status == .failed {
+                    self.finish()
+                    AppState.shared.show(message ?? "iOS can't play this video.")
+                } else if status == .readyToPlay, !self.resumed {
+                    self.resumed = true
+                    if self.item.url.isFileURL {
+                        let saved = Media.position(self.item.url)
+                        if saved > 5 { self.player?.seek(to: CMTime(seconds: saved - 2, preferredTimescale: 600)) }
+                    }
+                    self.player?.play()
+                }
+            }
+        }
+        timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 2, preferredTimescale: 600), queue: .main) { [weak self] t in
+            let seconds = t.seconds
+            Task { @MainActor in self?.remember(seconds) }
+        }
+    }
+
+    private func remember(_ t: Double) {
+        guard item.url.isFileURL, t.isFinite, resumed else { return }
+        let dur = player?.currentItem?.duration.seconds ?? 0
+        if dur.isFinite, dur > 0, t > dur - 8 { Media.setPosition(item.url, 0) } else { Media.setPosition(item.url, t) }
+    }
+
+    func save() { if let t = player?.currentTime().seconds { remember(t) } }
+
+    /// Stops playback and lets everything go.
+    func finish() {
+        save()
+        player?.pause()
+        if let o = timeObserver { player?.removeTimeObserver(o) }
+        timeObserver = nil
+        statusObserver = nil
+        player = nil
+        if controller?.presentingViewController != nil { controller?.dismiss(animated: true) }
+        AppState.shared.activePlayer = nil
+    }
+
+    // Picture in Picture
+    func playerViewControllerWillStartPictureInPicture(_ vc: AVPlayerViewController) { pip = true }
+    func playerViewControllerDidStopPictureInPicture(_ vc: AVPlayerViewController) {
+        pip = false
+        if !restoring && vc.presentingViewController == nil { finish() }
+        restoring = false
+    }
+    func playerViewController(_ vc: AVPlayerViewController,
+                              restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completion: @escaping (Bool) -> Void) {
+        restoring = true
+        if vc.presentingViewController == nil, let top = Presenter.top() {
+            top.present(vc, animated: true) { completion(true) }
+        } else {
+            completion(true)
+        }
+    }
+}
+
+@MainActor
+final class FDPlayerViewController: AVPlayerViewController {
+    var session: PlayerSession?
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        guard isBeingDismissed || presentingViewController == nil else { return }
+        session?.save()
+        if session?.pip != true { session?.finish() }
+    }
+}
+
+extension AppState {
+    func play(_ url: URL, title: String, headers: [String: String] = [:]) {
+        guard let top = Presenter.top() else { return }
+        let session = PlayerSession(item: PlayerItem(url: url, title: title, headers: headers))
+        let vc = FDPlayerViewController()
+        vc.session = session
+        vc.player = session.player
+        vc.delegate = session
         vc.allowsPictureInPicturePlayback = true
         vc.canStartPictureInPictureAutomaticallyFromInline = true
         vc.updatesNowPlayingInfoCenter = true
-        context.coordinator.attach(player, playerItem)
-        return vc
-    }
-
-    func updateUIViewController(_ vc: AVPlayerViewController, context: Context) {}
-
-    static func dismantleUIViewController(_ vc: AVPlayerViewController, coordinator: Coordinator) {
-        coordinator.stop()
-    }
-
-    final class Coordinator: NSObject {
-        let item: PlayerItem
-        let onFail: (String) -> Void
-        private var player: AVPlayer?
-        private var timeObserver: Any?
-        private var statusObserver: NSKeyValueObservation?
-        private var resumed = false
-
-        init(item: PlayerItem, onFail: @escaping (String) -> Void) {
-            self.item = item
-            self.onFail = onFail
-        }
-
-        func attach(_ p: AVPlayer, _ playerItem: AVPlayerItem) {
-            player = p
-            statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
-                let status = it.status
-                let message = it.error?.localizedDescription
-                DispatchQueue.main.async {
-                    guard let self = self else { return }
-                    if status == .failed {
-                        self.onFail(message ?? "iOS can't play this format.")
-                    } else if status == .readyToPlay, !self.resumed {
-                        self.resumed = true
-                        if self.item.url.isFileURL {
-                            let saved = Media.position(self.item.url)
-                            if saved > 5 { self.player?.seek(to: CMTime(seconds: saved - 2, preferredTimescale: 600)) }
-                        }
-                        self.player?.play()
-                    }
-                }
-            }
-            timeObserver = p.addPeriodicTimeObserver(forInterval: CMTime(seconds: 2, preferredTimescale: 600), queue: .main) { [weak self] t in
-                self?.remember(t.seconds)
-            }
-        }
-
-        private func remember(_ t: Double) {
-            guard item.url.isFileURL, t.isFinite, resumed else { return }
-            let dur = player?.currentItem?.duration.seconds ?? 0
-            if dur.isFinite, dur > 0, t > dur - 8 { Media.setPosition(item.url, 0) } else { Media.setPosition(item.url, t) }
-        }
-
-        func stop() {
-            if let t = player?.currentTime().seconds { remember(t) }
-            player?.pause()
-            if let o = timeObserver { player?.removeTimeObserver(o) }
-            timeObserver = nil
-            statusObserver = nil
-            player = nil
-        }
+        vc.modalPresentationStyle = .fullScreen
+        session.controller = vc
+        activePlayer = vc
+        top.present(vc, animated: true)
     }
 }
 

@@ -45,7 +45,6 @@ struct RootView: View {
         .ignoresSafeArea(.all, edges: .all)
         .background(Theme.bg.ignoresSafeArea())
         .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
-        .fullScreenCover(item: Binding(get: { app.showManager ? nil : app.playing }, set: { app.playing = $0 })) { PlayerScreen(item: $0) }
         .task { await store.start() }
     }
 

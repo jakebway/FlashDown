@@ -24,7 +24,6 @@ struct ManagerView: View {
         }
         .tint(Theme.blue)
         .background(Theme.bg.ignoresSafeArea())
-        .fullScreenCover(item: $app.playing) { PlayerScreen(item: $0) }
         .ignoresSafeArea(.container, edges: .horizontal)
         .overlay(alignment: .top) {
             if let toast = app.toast {
