@@ -1,0 +1,78 @@
+import SwiftUI
+
+struct RootView: View {
+    @EnvironmentObject var app: AppState
+    @EnvironmentObject var store: BrowserStore
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Theme.bg.ignoresSafeArea()
+            BrowserView()
+            VStack(spacing: 8) {
+                if app.clipboardOffer {
+                    ClipboardBanner()
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                if let toast = app.toast {
+                    ToastView(toast: toast)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                }
+            }
+            .padding(.top, 54)
+            .padding(.horizontal, 14)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.toast?.id)
+            .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.clipboardOffer)
+        }
+        .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
+        .task { await store.start() }
+    }
+}
+
+struct ToastView: View {
+    let toast: Toast
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "bolt.fill").foregroundStyle(Theme.bolt)
+            Text(toast.text).font(.subheadline.weight(.medium)).foregroundStyle(.white).lineLimit(2)
+            Spacer(minLength: 4)
+            if let title = toast.actionTitle {
+                Button(title) { toast.action?(); app.toast = nil }
+                    .font(.subheadline.weight(.bold))
+                    .foregroundStyle(Theme.blue)
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Theme.card2, in: Capsule())
+        .overlay(Capsule().stroke(Theme.stroke))
+        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+    }
+}
+
+/// "There's a link on the clipboard": the quickest way to move a slow Safari download over.
+struct ClipboardBanner: View {
+    @EnvironmentObject var app: AppState
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "link").foregroundStyle(Theme.blue)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Link on your clipboard").font(.subheadline.weight(.semibold)).foregroundStyle(.white)
+                Text("Download it with FlashDown?").font(.caption).foregroundStyle(Theme.secondary)
+            }
+            Spacer(minLength: 4)
+            Button { app.clipboardOffer = false } label: {
+                Image(systemName: "xmark").font(.footnote.weight(.bold)).foregroundStyle(Theme.secondary)
+                    .padding(8)
+            }
+            Button { app.downloadClipboard() } label: {
+                Text("Download").font(.subheadline.weight(.bold)).foregroundStyle(.black)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Theme.bolt, in: Capsule())
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 12)
+        .background(Theme.card2, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke))
+        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+    }
+}

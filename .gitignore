@@ -1,0 +1,9 @@
+build/
+build-*.log
+Payload/
+*.ipa
+*.xcodeproj
+.DS_Store
+xcuserdata/
+.swiftpm/
+FlashDown/Info.plist

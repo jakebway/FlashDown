@@ -1,0 +1,451 @@
+import SwiftUI
+import WebKit
+
+/// Hosts the current tab's web view.
+struct WebContainer: UIViewRepresentable {
+    let webView: WKWebView
+
+    func makeUIView(context: Context) -> UIView {
+        let v = UIView()
+        v.backgroundColor = .black
+        attach(v)
+        return v
+    }
+
+    func updateUIView(_ v: UIView, context: Context) {
+        if v.subviews.first !== webView {
+            v.subviews.forEach { $0.removeFromSuperview() }
+            attach(v)
+        }
+    }
+
+    private func attach(_ v: UIView) {
+        webView.removeFromSuperview()
+        webView.frame = v.bounds
+        webView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        v.addSubview(webView)
+    }
+}
+
+struct BrowserView: View {
+    @EnvironmentObject var store: BrowserStore
+    @EnvironmentObject var shield: Shield
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if let tab = store.current {
+                BrowserScreen(tab: tab)
+            } else {
+                VStack(spacing: 16) {
+                    Spacer()
+                    Image(systemName: "bolt.shield.fill").font(.system(size: 54)).foregroundStyle(Theme.blue)
+                    Text(shield.status.isEmpty ? "Starting FlashDown…" : shield.status)
+                        .font(.subheadline).foregroundStyle(Theme.secondary)
+                    ProgressView().tint(.white)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
+struct BrowserScreen: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var store: BrowserStore
+    @EnvironmentObject var downloads: DownloadManager
+    @EnvironmentObject var app: AppState
+
+    @State private var showTabs = false
+    @State private var showLibrary = false
+    @State private var showFiles = false
+    @State private var share: ShareItem?
+    @State private var finding = false
+    @State private var findText = ""
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AddressBar(tab: tab)
+            ZStack(alignment: .top) {
+                Theme.bg
+                WebContainer(webView: tab.webView)
+                if tab.isLoading {
+                    ProgressView(value: tab.progress)
+                        .progressViewStyle(.linear)
+                        .tint(Theme.bolt)
+                        .scaleEffect(x: 1, y: 0.6)
+                }
+            }
+            if finding { findBar }
+            bottomBar
+        }
+        .sheet(isPresented: $showTabs) { TabsView() }
+        .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
+        .sheet(isPresented: $showFiles) { PageFilesSheet(tab: tab) }
+        .sheet(item: $share) { item in ShareSheet(items: item.items) }
+    }
+
+    private var findBar: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass").foregroundStyle(Theme.secondary)
+            TextField("Find in page", text: $findText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onSubmit { tab.find(findText) }
+                .foregroundStyle(tab.findFound ? .white : Theme.red)
+            Button { tab.find(findText, forward: false) } label: { Image(systemName: "chevron.up") }
+            Button { tab.find(findText) } label: { Image(systemName: "chevron.down") }
+            Button("Done") { finding = false; tab.endFind() }.fontWeight(.semibold)
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Theme.card)
+    }
+
+    private var bottomBar: some View {
+        HStack(spacing: 0) {
+            barButton("chevron.left", enabled: tab.canGoBack) { tab.back() }
+            barButton("chevron.right", enabled: tab.canGoForward) { tab.forward() }
+            Button { showFiles = true } label: {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "bolt.fill").font(.system(size: 20, weight: .semibold))
+                        .foregroundStyle(tab.fileCount > 0 ? Theme.bolt : Theme.secondary)
+                    if tab.fileCount > 0 {
+                        Text("\(min(tab.fileCount, 99))")
+                            .font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(Theme.bolt, in: Capsule())
+                            .offset(x: 12, y: -8)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            Button { app.openDownloads() } label: {
+                VStack(spacing: 1) {
+                    Image(systemName: "arrow.down.circle.fill").font(.system(size: 21))
+                        .foregroundStyle(downloads.totalSpeed > 0 ? Theme.blue : .white)
+                    if downloads.totalSpeed > 0 {
+                        Text(Fmt.speed(downloads.totalSpeed)).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.blue)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            Button {
+                tab.takeSnapshot()
+                showTabs = true
+            } label: {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 5).stroke(.white, lineWidth: 2).frame(width: 22, height: 22)
+                    Text("\(store.tabs.count)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                }
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            menu
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 6)
+        .background(Theme.card.ignoresSafeArea(edges: .bottom))
+        .overlay(alignment: .top) { Rectangle().fill(Theme.stroke).frame(height: 1) }
+    }
+
+    private func barButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 19, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .opacity(enabled ? 1 : 0.3)
+        }
+        .disabled(!enabled)
+    }
+
+    private var menu: some View {
+        Menu {
+            Button { store.newTab() } label: { Label("New Tab", systemImage: "plus.square") }
+            Button { store.newTab(privateMode: true) } label: { Label("New Private Tab", systemImage: "eyeglasses") }
+            Divider()
+            Button { store.toggleBookmark(for: tab) } label: {
+                Label(store.isBookmarked(tab.url) ? "Remove Bookmark" : "Add Bookmark", systemImage: store.isBookmarked(tab.url) ? "star.slash" : "star")
+            }
+            Button { showLibrary = true } label: { Label("Bookmarks & History", systemImage: "book") }
+            Button { finding = true } label: { Label("Find in Page", systemImage: "magnifyingglass") }
+            Button { tab.setDesktop(!tab.desktopMode) } label: {
+                Label(tab.desktopMode ? "Request Mobile Site" : "Request Desktop Site", systemImage: tab.desktopMode ? "iphone" : "desktopcomputer")
+            }
+            Divider()
+            if let url = tab.url {
+                Button { share = ShareItem(items: [url]) } label: { Label("Share Page", systemImage: "square.and.arrow.up") }
+                Button {
+                    UIPasteboard.general.url = url
+                    app.noteOwnCopy()
+                    app.show("Link copied")
+                } label: { Label("Copy Link", systemImage: "link") }
+                Button {
+                    if DownloadManager.shared.add(url: url) != nil {
+                        app.show("Added to FlashDown", actionTitle: "View") { app.openDownloads() }
+                    }
+                } label: { Label("Download This Link", systemImage: "bolt.fill") }
+            }
+            Button { tab.goHome() } label: { Label("Home", systemImage: "house") }
+            Divider()
+            Text("Blocked \(store.blockedTotal) pop-ups and redirects")
+        } label: {
+            Image(systemName: "ellipsis.circle").font(.system(size: 21))
+                .frame(maxWidth: .infinity, minHeight: 44)
+        }
+    }
+}
+
+struct AddressBar: View {
+    @ObservedObject var tab: BrowserTab
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var display: String {
+        guard let u = tab.url, u.scheme?.hasPrefix("http") == true else { return "" }
+        let host = u.host ?? u.absoluteString
+        return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: tab.isPrivate ? "eyeglasses" : (tab.url?.scheme == "https" ? "lock.fill" : "globe"))
+                    .font(.system(size: 13)).foregroundStyle(tab.isPrivate ? Theme.bolt : Theme.secondary)
+                TextField("Search or enter address", text: $text)
+                    .focused($focused)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.webSearch)
+                    .submitLabel(.go)
+                    .foregroundStyle(.white)
+                    .onSubmit { tab.load(text); focused = false }
+                if focused && !text.isEmpty {
+                    Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary) }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10)
+            .background(Theme.card2, in: Capsule())
+
+            Button { tab.reloadOrStop() } label: {
+                Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
+                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(Theme.bg)
+        .onAppear { text = display }
+        .onChange(of: tab.url) { _, _ in if !focused { text = display } }
+        .onChange(of: tab.id) { _, _ in text = display }
+        .onChange(of: focused) { _, now in
+            if now {
+                text = tab.url?.absoluteString ?? ""
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
+                }
+            } else {
+                text = display
+            }
+        }
+    }
+}
+
+// MARK: - Tabs
+
+struct TabsView: View {
+    @EnvironmentObject var store: BrowserStore
+    @Environment(\.dismiss) private var dismiss
+    private let columns = [GridItem(.adaptive(minimum: 160), spacing: 14)]
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                LazyVGrid(columns: columns, spacing: 14) {
+                    ForEach(store.tabs) { tab in
+                        TabCard(tab: tab, selected: tab.id == store.currentID)
+                            .onTapGesture { store.select(tab); dismiss() }
+                    }
+                }
+                .padding(14)
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle("\(store.tabs.count) Tabs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Button { store.newTab(privateMode: true); dismiss() } label: { Label("New Private Tab", systemImage: "eyeglasses") }
+                        Button(role: .destructive) { store.closeAll(); dismiss() } label: { Label("Close All Tabs", systemImage: "xmark.square") }
+                    } label: { Image(systemName: "ellipsis.circle") }
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+                ToolbarItem(placement: .bottomBar) {
+                    Button { store.newTab(); dismiss() } label: { Label("New Tab", systemImage: "plus") }
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+}
+
+struct TabCard: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var store: BrowserStore
+    let selected: Bool
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 6) {
+                if tab.isPrivate { Image(systemName: "eyeglasses").font(.caption).foregroundStyle(Theme.bolt) }
+                Text(tab.title).font(.caption.weight(.semibold)).foregroundStyle(.white).lineLimit(1)
+                Spacer(minLength: 0)
+                Button { store.close(tab) } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary)
+                }
+            }
+            .padding(.horizontal, 10).padding(.vertical, 8)
+            ZStack {
+                Theme.card
+                if let img = tab.snapshot {
+                    Image(uiImage: img).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "globe").font(.largeTitle).foregroundStyle(Theme.secondary)
+                }
+            }
+            .frame(height: 190)
+            .clipped()
+        }
+        .background(Theme.card2)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(selected ? Theme.blue : Theme.stroke, lineWidth: selected ? 2.5 : 1))
+    }
+}
+
+// MARK: - Bookmarks and history
+
+struct LibrarySheet: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var store: BrowserStore
+    @Environment(\.dismiss) private var dismiss
+    @State private var mode = 0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                Picker("", selection: $mode) {
+                    Text("Bookmarks").tag(0)
+                    Text("History").tag(1)
+                }
+                .pickerStyle(.segmented)
+                .padding(12)
+                List {
+                    if mode == 0 {
+                        ForEach(store.bookmarks) { b in
+                            row(b.title, b.url)
+                        }
+                        .onDelete { store.bookmarks.remove(atOffsets: $0) }
+                    } else {
+                        ForEach(store.history) { h in
+                            row(h.title, h.url)
+                        }
+                        .onDelete { store.history.remove(atOffsets: $0) }
+                    }
+                }
+                .listStyle(.plain)
+                .scrollContentBackground(.hidden)
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle(mode == 0 ? "Bookmarks" : "History")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if mode == 1 && !store.history.isEmpty { Button("Clear", role: .destructive) { store.clearHistory() } }
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            }
+        }
+    }
+
+    private func row(_ title: String, _ url: String) -> some View {
+        Button {
+            tab.load(url)
+            dismiss()
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).foregroundStyle(.white).lineLimit(1)
+                Text(url).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+        }
+        .listRowBackground(Theme.card)
+    }
+}
+
+// MARK: - Files found on the page
+
+struct PageFilesSheet: View {
+    @ObservedObject var tab: BrowserTab
+    @Environment(\.dismiss) private var dismiss
+    @EnvironmentObject var app: AppState
+    @State private var files: [PageFile] = []
+    @State private var loading = true
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if loading {
+                    ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if files.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "bolt.slash").font(.system(size: 40)).foregroundStyle(Theme.secondary)
+                        Text("No downloadable files on this page").foregroundStyle(Theme.secondary)
+                        Text("Tap a download link and FlashDown grabs it automatically.").font(.footnote)
+                            .foregroundStyle(Theme.secondary).multilineTextAlignment(.center).padding(.horizontal, 30)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    List(files) { f in
+                        HStack(spacing: 12) {
+                            Image(systemName: f.kind == "media" ? "play.rectangle.fill" : "doc.fill")
+                                .foregroundStyle(Theme.blue).frame(width: 28)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(f.title).foregroundStyle(.white).lineLimit(2)
+                                Text(f.url).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+                            }
+                            Spacer(minLength: 6)
+                            Button {
+                                if let u = URL(string: f.url) { tab.handOff(u) }
+                            } label: {
+                                Image(systemName: "bolt.fill").foregroundStyle(.black)
+                                    .padding(10).background(Theme.bolt, in: Circle())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .listRowBackground(Theme.card)
+                    }
+                    .listStyle(.plain)
+                    .scrollContentBackground(.hidden)
+                }
+            }
+            .background(Theme.bg.ignoresSafeArea())
+            .navigationTitle("Files on this page")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    if files.count > 1 {
+                        Button("Download All") {
+                            for f in files { if let u = URL(string: f.url) { tab.handOff(u) } }
+                            dismiss()
+                        }
+                    }
+                }
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            }
+        }
+        .onAppear {
+            tab.scanFiles { found in
+                files = found
+                tab.fileCount = found.count
+                loading = false
+            }
+        }
+    }
+}

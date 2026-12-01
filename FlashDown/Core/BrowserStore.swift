@@ -1,0 +1,531 @@
+import SwiftUI
+import WebKit
+
+struct Bookmark: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: String
+}
+
+struct HistoryItem: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var title: String
+    var url: String
+    var date: Date
+}
+
+@MainActor
+final class BrowserStore: ObservableObject {
+    static let shared = BrowserStore()
+
+    @Published var tabs: [BrowserTab] = []
+    @Published var currentID: UUID?
+    @Published var ready = false
+    @Published var blockedTotal: Int { didSet { UserDefaults.standard.set(blockedTotal, forKey: "fd.blocked") } }
+    @Published var bookmarks: [Bookmark] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(bookmarks), forKey: "fd.bookmarks") }
+    }
+    @Published var history: [HistoryItem] {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(history), forKey: "fd.history") }
+    }
+
+    var current: BrowserTab? { tabs.first { $0.id == currentID } }
+    private var started = false
+
+    private init() {
+        let d = UserDefaults.standard
+        blockedTotal = d.integer(forKey: "fd.blocked")
+        if let data = d.data(forKey: "fd.bookmarks"), let list = try? JSONDecoder().decode([Bookmark].self, from: data) {
+            bookmarks = list
+        } else {
+            bookmarks = [
+                Bookmark(title: "Google", url: "https://www.google.com"),
+                Bookmark(title: "YouTube", url: "https://www.youtube.com"),
+                Bookmark(title: "Wikipedia", url: "https://www.wikipedia.org"),
+                Bookmark(title: "GitHub", url: "https://github.com"),
+            ]
+        }
+        if let data = d.data(forKey: "fd.history"), let list = try? JSONDecoder().decode([HistoryItem].self, from: data) {
+            history = list
+        } else {
+            history = []
+        }
+    }
+
+    /// Compiles the ad blocker, then opens the tabs from last time (or a fresh Google tab).
+    func start() async {
+        if started { return }
+        started = true
+        await Shield.shared.prepare()
+        let saved = UserDefaults.standard.stringArray(forKey: "fd.tabs") ?? []
+        if saved.isEmpty {
+            newTab(url: AppSettings.shared.homeURL)
+        } else {
+            for u in saved { newTab(url: u, select: false) }
+            currentID = tabs.first?.id
+        }
+        ready = true
+    }
+
+    @discardableResult
+    func newTab(url: String? = nil, privateMode: Bool = false, select: Bool = true) -> BrowserTab {
+        current?.takeSnapshot()
+        let tab = BrowserTab(isPrivate: privateMode, store: self)
+        tabs.append(tab)
+        if select || currentID == nil { currentID = tab.id }
+        tab.load(url ?? AppSettings.shared.homeURL)
+        persist()
+        return tab
+    }
+
+    func select(_ tab: BrowserTab) {
+        current?.takeSnapshot()
+        currentID = tab.id
+    }
+
+    func close(_ tab: BrowserTab) {
+        guard let i = tabs.firstIndex(where: { $0.id == tab.id }) else { return }
+        tabs.remove(at: i)
+        if tabs.isEmpty {
+            newTab()
+        } else if currentID == tab.id {
+            currentID = tabs[min(i, tabs.count - 1)].id
+        }
+        persist()
+    }
+
+    func closeAll() {
+        tabs.removeAll()
+        newTab()
+    }
+
+    func persist() {
+        let urls = tabs.filter { !$0.isPrivate }.compactMap { $0.url?.absoluteString }
+        UserDefaults.standard.set(urls, forKey: "fd.tabs")
+    }
+
+    func recordVisit(title: String, url: URL) {
+        let s = url.absoluteString
+        if let first = history.first, first.url == s { return }
+        history.insert(HistoryItem(title: title.isEmpty ? (url.host ?? s) : title, url: s, date: Date()), at: 0)
+        if history.count > 300 { history.removeLast(history.count - 300) }
+    }
+
+    func clearHistory() { history = [] }
+
+    /// Wipes cookies, caches and site data.
+    func clearBrowsingData() {
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: Date(timeIntervalSince1970: 0)) {}
+        clearHistory()
+    }
+
+    func isBookmarked(_ url: URL?) -> Bool {
+        guard let s = url?.absoluteString else { return false }
+        return bookmarks.contains { $0.url == s }
+    }
+
+    func toggleBookmark(for tab: BrowserTab) {
+        guard let url = tab.url, url.scheme?.hasPrefix("http") == true else { return }
+        if let i = bookmarks.firstIndex(where: { $0.url == url.absoluteString }) {
+            bookmarks.remove(at: i)
+        } else {
+            let t = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            bookmarks.insert(Bookmark(title: t.isEmpty ? (url.host ?? url.absoluteString) : t, url: url.absoluteString), at: 0)
+        }
+    }
+}
+
+struct PageFile: Identifiable, Hashable {
+    let id = UUID()
+    var url: String
+    var title: String
+    var kind: String
+}
+
+@MainActor
+final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UIGestureRecognizerDelegate {
+    let id = UUID()
+    let isPrivate: Bool
+    let webView: WKWebView
+    weak var store: BrowserStore?
+
+    @Published var title = "New Tab"
+    @Published var url: URL?
+    @Published var progress: Double = 0
+    @Published var isLoading = false
+    @Published var canGoBack = false
+    @Published var canGoForward = false
+    @Published var snapshot: UIImage?
+    @Published var fileCount = 0
+    @Published var desktopMode = false
+    @Published var findFound = true
+
+    private var observers: [NSKeyValueObservation] = []
+    private var lastTouch = Date.distantPast
+    private var pendingMethod = "GET"
+    private var nativeDownloads: [ObjectIdentifier: URL] = [:]
+
+    private static let guardScript = """
+    (function(){
+      var open = window.open;
+      window.open = function(){
+        if (navigator.userActivation && !navigator.userActivation.isActive) { return null; }
+        return open.apply(window, arguments);
+      };
+    })();
+    """
+
+    private static let fileExtensions: Set<String> = [
+        "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso", "dmg", "pkg", "ipa", "apk", "exe", "msi", "deb",
+        "cbz", "cbr", "cb7", "epub", "mobi", "torrent", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv",
+    ]
+    private static let fileMIME: Set<String> = [
+        "application/zip", "application/x-zip-compressed", "application/x-rar-compressed", "application/vnd.rar",
+        "application/x-7z-compressed", "application/x-tar", "application/gzip", "application/x-gzip",
+        "application/octet-stream", "binary/octet-stream", "application/x-iso9660-image", "application/x-apple-diskimage",
+        "application/vnd.android.package-archive", "application/epub+zip", "application/x-cbz", "application/x-cbr",
+    ]
+    private static let authHosts = ["accounts.google.com", "appleid.apple.com", "login.microsoftonline.com", "facebook.com",
+                                    "github.com", "login.live.com", "auth0.com", "okta.com"]
+    private static let desktopUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+
+    init(isPrivate: Bool, store: BrowserStore) {
+        self.isPrivate = isPrivate
+        self.store = store
+        let cfg = WKWebViewConfiguration()
+        if isPrivate { cfg.websiteDataStore = WKWebsiteDataStore.nonPersistent() }
+        for list in Shield.shared.lists { cfg.userContentController.add(list) }
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.guardScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        cfg.preferences.javaScriptCanOpenWindowsAutomatically = false     // no pop-ups without a real tap
+        cfg.allowsInlineMediaPlayback = true
+        cfg.mediaTypesRequiringUserActionForPlayback = .all                // no autoplaying video ads
+        cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
+        webView = WKWebView(frame: .zero, configuration: cfg)
+        super.init()
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = true
+        webView.isOpaque = false
+        webView.backgroundColor = .black
+        webView.scrollView.backgroundColor = .black
+
+        // A touch-down recogniser that never interferes: it only notes when the person last touched the page.
+        let touch = UILongPressGestureRecognizer(target: self, action: #selector(touched(_:)))
+        touch.minimumPressDuration = 0
+        touch.cancelsTouchesInView = false
+        touch.delaysTouchesBegan = false
+        touch.delegate = self
+        webView.addGestureRecognizer(touch)
+
+        let refresh = UIRefreshControl()
+        refresh.tintColor = .white
+        refresh.addTarget(self, action: #selector(pulled(_:)), for: .valueChanged)
+        webView.scrollView.refreshControl = refresh
+
+        observers = [
+            webView.observe(\.estimatedProgress) { [weak self] w, _ in DispatchQueue.main.async { self?.progress = w.estimatedProgress } },
+            webView.observe(\.isLoading) { [weak self] w, _ in DispatchQueue.main.async { self?.isLoading = w.isLoading } },
+            webView.observe(\.canGoBack) { [weak self] w, _ in DispatchQueue.main.async { self?.canGoBack = w.canGoBack } },
+            webView.observe(\.canGoForward) { [weak self] w, _ in DispatchQueue.main.async { self?.canGoForward = w.canGoForward } },
+            webView.observe(\.title) { [weak self] w, _ in DispatchQueue.main.async { if let t = w.title, !t.isEmpty { self?.title = t } } },
+            webView.observe(\.url) { [weak self] w, _ in DispatchQueue.main.async { self?.url = w.url; self?.store?.persist() } },
+        ]
+    }
+
+    @objc private func touched(_ g: UIGestureRecognizer) { if g.state == .began { lastTouch = Date() } }
+    @objc private func pulled(_ r: UIRefreshControl) { webView.reload() }
+
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+    private var userActive: Bool { Date().timeIntervalSince(lastTouch) < 6 }
+
+    // MARK: Going places
+
+    func load(_ input: String) {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        var target: URL?
+        if text.contains("://"), let u = URL(string: text) {
+            target = u
+        } else if !text.contains(" "), text.contains("."), let u = URL(string: "https://" + text) {
+            target = u
+        }
+        if target == nil {
+            let q = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+            target = URL(string: AppSettings.shared.engine.prefix + q)
+        }
+        guard let url = target else { return }
+        lastTouch = Date()        // typing an address counts as a deliberate move
+        webView.load(URLRequest(url: url))
+    }
+
+    func goHome() { load(AppSettings.shared.homeURL) }
+    func reloadOrStop() { if webView.isLoading { webView.stopLoading() } else if webView.url != nil { webView.reload() } else { goHome() } }
+    func back() { webView.goBack() }
+    func forward() { webView.goForward() }
+
+    func setDesktop(_ on: Bool) {
+        desktopMode = on
+        webView.customUserAgent = on ? Self.desktopUA : nil
+        webView.reload()
+    }
+
+    func takeSnapshot() {
+        guard url != nil else { return }
+        webView.takeSnapshot(with: nil) { [weak self] image, _ in
+            DispatchQueue.main.async { if let image = image { self?.snapshot = image } }
+        }
+    }
+
+    // MARK: Find in page
+
+    func find(_ text: String, forward: Bool = true) {
+        guard !text.isEmpty else { return }
+        let cfg = WKFindConfiguration()
+        cfg.backwards = !forward
+        cfg.wraps = true
+        cfg.caseSensitive = false
+        webView.find(text, configuration: cfg) { [weak self] result in
+            DispatchQueue.main.async { self?.findFound = result.matchFound }
+        }
+    }
+
+    func endFind() {
+        webView.evaluateJavaScript("window.getSelection().removeAllRanges()", completionHandler: nil)
+    }
+
+    // MARK: Files on the page (the sniffer)
+
+    func scanFiles(_ done: @escaping ([PageFile]) -> Void) {
+        let js = """
+        (function(){
+          var ext=/\\.(zip|rar|7z|tar|gz|tgz|bz2|xz|iso|dmg|pkg|ipa|apk|exe|msi|deb|pdf|epub|mobi|cbz|cbr|cb7|mp3|m4a|flac|wav|aac|ogg|mp4|m4v|mov|mkv|avi|webm|wmv|flv|torrent|doc|docx|xls|xlsx|ppt|pptx|csv|json|jpg|jpeg|png|gif|webp|heic)(\\?|#|$)/i;
+          var seen={},out=[];
+          function add(u,t,k){try{u=new URL(u,location.href).href;}catch(e){return;}
+            if(!/^https?:/i.test(u)||seen[u])return; seen[u]=1; out.push({url:u,title:(t||'').trim().slice(0,120),kind:k});}
+          document.querySelectorAll('a[href]').forEach(function(a){
+            if(ext.test(a.getAttribute('href')||'')||a.hasAttribute('download')) add(a.href,a.textContent||a.getAttribute('download'),'link');});
+          document.querySelectorAll('video,audio').forEach(function(v){
+            if(v.currentSrc&&!/^blob:/.test(v.currentSrc)) add(v.currentSrc,document.title,'media');
+            v.querySelectorAll('source[src]').forEach(function(s){add(s.src,document.title,'media');});});
+          var m=document.querySelector('meta[property="og:video"],meta[property="og:video:url"]'); if(m) add(m.content,document.title,'media');
+          return JSON.stringify(out.slice(0,300));
+        })()
+        """
+        webView.evaluateJavaScript(js) { result, _ in
+            var files: [PageFile] = []
+            if let s = result as? String, let data = s.data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                for o in arr {
+                    guard let u = o["url"] as? String else { continue }
+                    let t = (o["title"] as? String) ?? ""
+                    files.append(PageFile(url: u, title: t.isEmpty ? Net.nameFromURL(URL(string: u) ?? URL(fileURLWithPath: u)) : t, kind: (o["kind"] as? String) ?? "link"))
+                }
+            }
+            DispatchQueue.main.async { done(files) }
+        }
+    }
+
+    // MARK: Handing a file to the download engine
+
+    func handOff(_ url: URL, name: String? = nil) {
+        let page = self.url
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+            DispatchQueue.main.async {
+                guard let self = self else { return }
+                let host = url.host ?? ""
+                let mine = cookies.filter {
+                    let d = $0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain
+                    return host == d || host.hasSuffix("." + d)
+                }
+                var headers = HTTPCookie.requestHeaderFields(with: mine)
+                if let page = page { headers["Referer"] = page.absoluteString }
+                if DownloadManager.shared.add(url: url, headers: headers, name: name) != nil {
+                    AppState.shared.show("Downloading with FlashDown", actionTitle: "View") { AppState.shared.openDownloads() }
+                }
+            }
+        }
+    }
+
+    private func blockedOne(_ text: String? = nil, open: URL? = nil) {
+        store?.blockedTotal += 1
+        if let text = text {
+            AppState.shared.show(text, actionTitle: open == nil ? nil : "Open anyway") { [weak self] in
+                if let open = open { self?.lastTouch = Date(); self?.webView.load(URLRequest(url: open)) }
+            }
+        }
+    }
+
+    private static func registrable(_ host: String?) -> String {
+        let parts = (host ?? "").lowercased().split(separator: ".").map(String.init)
+        if parts.count <= 2 { return parts.joined(separator: ".") }
+        return parts.suffix(2).joined(separator: ".")
+    }
+
+    // MARK: Navigation decisions: the redirect and pop-up guard
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, preferences: WKWebpagePreferences,
+                 decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
+        preferences.preferredContentMode = desktopMode ? .desktop : .mobile
+        guard let url = navigationAction.request.url else { decisionHandler(.cancel, preferences); return }
+        let scheme = (url.scheme ?? "").lowercased()
+        let mainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+
+        // App-store hops, intent:// links and other jumps out of the browser never happen on their own.
+        guard ["http", "https", "about", "blob", "data"].contains(scheme) else {
+            if ["tel", "mailto", "sms", "facetime"].contains(scheme), userActive {
+                UIApplication.shared.open(url)
+            } else {
+                blockedOne()
+            }
+            decisionHandler(.cancel, preferences)
+            return
+        }
+        if navigationAction.shouldPerformDownload { decisionHandler(.download, preferences); return }
+
+        if mainFrame { pendingMethod = navigationAction.request.httpMethod ?? "GET" }
+
+        // Redirect guard: a page that was not touched can't send the tab to another site.
+        if mainFrame, navigationAction.navigationType == .other, scheme != "about", let current = webView.url,
+           Self.registrable(current.host) != Self.registrable(url.host), !userActive {
+            blockedOne("Blocked a redirect to \(url.host ?? "another site").", open: url)
+            decisionHandler(.cancel, preferences)
+            return
+        }
+
+        // Plain file links go straight to the turbo engine.
+        if mainFrame, ["http", "https"].contains(scheme), navigationAction.request.httpMethod == "GET" || navigationAction.request.httpMethod == nil,
+           Self.fileExtensions.contains(url.pathExtension.lowercased()) {
+            handOff(url)
+            decisionHandler(.cancel, preferences)
+            return
+        }
+        decisionHandler(.allow, preferences)
+    }
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationResponse: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let response = navigationResponse.response
+        let mime = (response.mimeType ?? "").lowercased()
+        var attachment = false
+        if let http = response as? HTTPURLResponse,
+           let cd = http.value(forHTTPHeaderField: "Content-Disposition")?.lowercased(), cd.contains("attachment") {
+            attachment = true
+        }
+        if navigationResponse.isForMainFrame, attachment || !navigationResponse.canShowMIMEType || Self.fileMIME.contains(mime) {
+            if pendingMethod == "GET", let u = response.url, ["http", "https"].contains(u.scheme ?? "") {
+                handOff(u, name: response.suggestedFilename)
+                decisionHandler(.cancel)
+            } else {
+                decisionHandler(.download)        // form posts and the like can't be repeated, so WebKit fetches them
+            }
+            return
+        }
+        decisionHandler(.allow)
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        webView.scrollView.refreshControl?.endRefreshing()
+        if let url = webView.url, !isPrivate, url.scheme?.hasPrefix("http") == true {
+            store?.recordVisit(title: webView.title ?? "", url: url)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            self?.scanFiles { files in self?.fileCount = files.count }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        webView.scrollView.refreshControl?.endRefreshing()
+        showError(error, webView: webView)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        webView.scrollView.refreshControl?.endRefreshing()
+        showError(error, webView: webView)
+    }
+
+    private func showError(_ error: Error, webView: WKWebView) {
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
+        if ns.domain == "WebKitErrorDomain", ns.code == 102 { return }      // a download took over
+        let failing = (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? ""
+        let text = ns.localizedDescription.replacingOccurrences(of: "<", with: "&lt;")
+        let safe = failing.replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
+        let html = """
+        <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
+        <style>body{background:#080d17;color:#e8eefc;font-family:-apple-system,sans-serif;text-align:center;padding:90px 28px}
+        h1{font-size:22px}p{color:#8a97b4;line-height:1.5}a{display:inline-block;margin-top:22px;background:#2e7bff;color:#fff;
+        padding:12px 26px;border-radius:24px;text-decoration:none;font-weight:600}</style></head>
+        <body><h1>Can't open this page</h1><p>\(text)</p><a href="\(safe)">Try again</a></body></html>
+        """
+        webView.loadHTMLString(html, baseURL: URL(string: failing))
+    }
+
+    // MARK: Pop-ups and dialogs
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        guard let url = navigationAction.request.url, ["http", "https"].contains((url.scheme ?? "").lowercased()) else {
+            blockedOne()
+            return nil
+        }
+        if navigationAction.navigationType == .linkActivated, userActive {
+            store?.newTab(url: url.absoluteString, privateMode: isPrivate)       // a real tap on a "new tab" link
+            return nil
+        }
+        let host = url.host ?? ""
+        if userActive, Self.authHosts.contains(where: { host == $0 || host.hasSuffix("." + $0) }) {
+            webView.load(URLRequest(url: url))                                   // sign-in windows open right here
+            return nil
+        }
+        blockedOne("Blocked a pop-up from \(host).", open: url)
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping () -> Void) {
+        guard userActive else { blockedOne(); completionHandler(); return }
+        Presenter.alert(title: webView.url?.host ?? "", message: message, cancelable: false) { _, _ in completionHandler() }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping (Bool) -> Void) {
+        guard userActive else { blockedOne(); completionHandler(false); return }
+        Presenter.alert(title: webView.url?.host ?? "", message: message, cancelable: true) { ok, _ in completionHandler(ok) }
+    }
+
+    func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+                 initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
+        guard userActive else { blockedOne(); completionHandler(nil); return }
+        Presenter.alert(title: webView.url?.host ?? "", message: prompt, input: defaultText ?? "", cancelable: true) { ok, text in
+            completionHandler(ok ? text : nil)
+        }
+    }
+
+    // MARK: Downloads WebKit insists on doing itself (form posts, blob: links)
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) { download.delegate = self }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) { download.delegate = self }
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dest = dir.appendingPathComponent(Paths.sanitize(suggestedFilename))
+        nativeDownloads[ObjectIdentifier(download)] = dest
+        AppState.shared.show("Downloading \(dest.lastPathComponent)…")
+        completionHandler(dest)
+    }
+
+    func downloadDidFinish(_ download: WKDownload) {
+        guard let dest = nativeDownloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
+        DownloadManager.shared.importFinished(file: dest, from: download.originalRequest?.url?.absoluteString ?? "")
+        AppState.shared.show("Saved \(dest.lastPathComponent)", actionTitle: "View") { AppState.shared.openDownloads() }
+    }
+
+    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        nativeDownloads[ObjectIdentifier(download)] = nil
+        AppState.shared.show("That download failed.")
+    }
+}

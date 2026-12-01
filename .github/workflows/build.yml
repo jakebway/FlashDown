@@ -1,0 +1,81 @@
+name: Build IPA
+
+# HOW TO USE (from your phone):
+#   GitHub app/website -> this repo -> Actions -> "Build IPA" -> Run workflow.
+#   It also runs by itself whenever code is pushed.
+#   When it finishes (about 5-8 min) open "Releases" and tap FlashDown.ipa.
+#   There is only ever ONE release: each new build replaces the previous one.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-ipa
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Build the app
+        run: bash Scripts/build-ipa.sh
+
+      - name: Save the IPA (Actions artifact)
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlashDown-IPA
+          path: FlashDown.ipa
+          if-no-files-found: error
+
+      - name: Save the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build-ipa.log
+          if-no-files-found: ignore
+
+      - name: Replace the release with this build
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="latest"
+          SHORT="${GITHUB_SHA::7}"
+          NOTES="Build ${{ github.run_number }} (commit $SHORT). Unsigned IPA: open it with FlareStore (or any sideloader) to sign and install."
+          # remove EVERY existing release (and its tag), so only this build is left
+          gh release list --limit 200 --json tagName --jq '.[].tagName' | while read -r old; do
+            echo "Removing old release $old"
+            gh release delete "$old" --yes --cleanup-tag || true
+          done
+          ok=0
+          for attempt in 1 2 3; do
+            if gh release create "$TAG" FlashDown.ipa \
+                 --title "FlashDown (latest build)" --notes "$NOTES" --target "$GITHUB_SHA" --latest; then ok=1; break; fi
+            echo "Release attempt $attempt failed, retrying..."
+            gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
+            sleep 10
+          done
+          [ "$ok" = 1 ] || { echo "Could not publish the release" >&2; exit 1; }
+          {
+            echo "## FlashDown is ready"
+            echo ""
+            echo "Download on your iPhone: https://github.com/${{ github.repository }}/releases/latest"
+            echo ""
+            echo "Direct IPA link: https://github.com/${{ github.repository }}/releases/latest/download/FlashDown.ipa"
+          } >> "$GITHUB_STEP_SUMMARY"
