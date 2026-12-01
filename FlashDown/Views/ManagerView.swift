@@ -2,6 +2,7 @@ import SwiftUI
 import QuickLook
 
 struct ManagerView: View {
+    @Environment(\.cameraGuard) private var cameraGuard
     @EnvironmentObject var app: AppState
     @EnvironmentObject var downloads: DownloadManager
 
@@ -23,7 +24,7 @@ struct ManagerView: View {
         .ignoresSafeArea(.container, edges: .horizontal)
         .overlay(alignment: .top) {
             if let toast = app.toast {
-                ToastView(toast: toast).padding(.horizontal, 14).padding(.top, 54)
+                ToastView(toast: toast).padding(.leading, 14).padding(.trailing, 14 + cameraGuard).padding(.top, 54)
                     .transition(.move(edge: .top).combined(with: .opacity))
             }
         }

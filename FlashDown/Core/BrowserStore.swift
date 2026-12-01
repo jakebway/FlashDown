@@ -136,6 +136,12 @@ final class BrowserStore: ObservableObject {
     }
 }
 
+/// A web view that ignores the system's safe areas, so the page really fills the whole screen (the iPhone Duo's
+/// status strip included). Without this, WebKit lays the page out inside the safe area and leaves a blank band.
+final class FullBleedWebView: WKWebView {
+    override var safeAreaInsets: UIEdgeInsets { return .zero }
+}
+
 struct PageFile: Identifiable, Hashable {
     let id = UUID()
     var url: String
@@ -206,7 +212,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = .all                // no autoplaying video ads
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
-        webView = WKWebView(frame: .zero, configuration: cfg)
+        webView = FullBleedWebView(frame: .zero, configuration: cfg)
         super.init()
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -214,6 +220,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         webView.isOpaque = false
         webView.backgroundColor = .black
         webView.scrollView.backgroundColor = .black
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.automaticallyAdjustsScrollIndicatorInsets = false
 
         // A touch-down recogniser that never interferes: it only notes when the person last touched the page.
         let touch = UILongPressGestureRecognizer(target: self, action: #selector(touched(_:)))

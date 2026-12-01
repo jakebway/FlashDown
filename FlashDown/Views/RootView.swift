@@ -3,11 +3,18 @@ import SwiftUI
 /// How much room the system reserves on one side (the iPhone Duo's status strip). The app draws under it, so the
 /// page fills the whole screen like Safari, and only the controls that could hit the camera corner step around it.
 private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct CameraGuardKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct BottomInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
     var stripInset: CGFloat {
         get { self[StripInsetKey.self] }
         set { self[StripInsetKey.self] = newValue }
+    }
+    /// Width kept free of buttons along the top, for the iPhone Duo's corner camera and status widget. Pages may
+    /// scroll behind that corner, but a button there could never be tapped, so no control is ever placed in it.
+    var cameraGuard: CGFloat {
+        get { self[CameraGuardKey.self] }
+        set { self[CameraGuardKey.self] = newValue }
     }
     /// The home-indicator height. The app draws under every system area, so the bottom bar adds this itself.
     var bottomInset: CGFloat {
@@ -23,8 +30,11 @@ struct RootView: View {
     var body: some View {
         GeometryReader { geo in
             let side = max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing)
-            content
+            let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
+            let guardW: CGFloat = wide ? 124 : 0
+            content(guardW: guardW)
                 .padding(.top, geo.safeAreaInsets.top)
+                .environment(\.cameraGuard, guardW)
                 .environment(\.stripInset, side)
                 .environment(\.bottomInset, geo.safeAreaInsets.bottom)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
@@ -37,7 +47,7 @@ struct RootView: View {
         .task { await store.start() }
     }
 
-    private var content: some View {
+    private func content(guardW: CGFloat) -> some View {
         ZStack(alignment: .top) {
             Theme.bg.ignoresSafeArea()
             BrowserView()
@@ -52,7 +62,8 @@ struct RootView: View {
                 }
             }
             .padding(.top, 54)
-            .padding(.horizontal, 14)
+            .padding(.leading, 14)
+            .padding(.trailing, 14 + guardW)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.toast?.id)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.clipboardOffer)
         }
