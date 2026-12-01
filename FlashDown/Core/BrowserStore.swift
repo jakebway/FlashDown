@@ -357,11 +357,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         let maxY = sv.contentSize.height - sv.bounds.height
         if y <= 0 { setChrome(hidden: false); return }
         if y > maxY { return }                                  // bouncing at the bottom
-        if Date().timeIntervalSince(lastToggle) < 0.45 { return }   // the page is still re-laying out
+        if Date().timeIntervalSince(lastToggle) < 0.2 { return }   // the page is still re-laying out
         if delta * travel < 0 { travel = 0 }
         travel += delta
-        if travel > 45 && y > 90 { setChrome(hidden: true) }
-        else if travel < -45 { setChrome(hidden: false) }
+        if travel > 10 && y > 40 { setChrome(hidden: true) }
+        else if travel < -24 { setChrome(hidden: false) }
     }
 
     func setChrome(hidden: Bool) {

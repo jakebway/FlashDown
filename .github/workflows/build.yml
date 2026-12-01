@@ -4,7 +4,7 @@ name: Build IPA
 #   GitHub app/website -> this repo -> Actions -> "Build IPA" -> Run workflow.
 #   It also runs by itself whenever code is pushed.
 #   When it finishes (about 5-8 min) open "Releases" and tap FlashDown.ipa.
-#   There is only ever ONE release: each new build replaces the previous one.
+#   There is only ever ONE release (named "FlashDown build N"): each new build replaces the previous one.
 on:
   workflow_dispatch:
   push:
@@ -55,7 +55,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="latest"
+          TAG="build-${{ github.run_number }}"
           SHORT="${GITHUB_SHA::7}"
           NOTES="Build ${{ github.run_number }} (commit $SHORT). Unsigned IPA: open it with FlareStore (or any sideloader) to sign and install."
           # remove EVERY existing release (and its tag), so only this build is left
@@ -66,7 +66,7 @@ jobs:
           ok=0
           for attempt in 1 2 3; do
             if gh release create "$TAG" FlashDown.ipa \
-                 --title "FlashDown (latest build)" --notes "$NOTES" --target "$GITHUB_SHA" --latest; then ok=1; break; fi
+                 --title "FlashDown build ${{ github.run_number }}" --notes "$NOTES" --target "$GITHUB_SHA" --latest; then ok=1; break; fi
             echo "Release attempt $attempt failed, retrying..."
             gh release delete "$TAG" --yes --cleanup-tag >/dev/null 2>&1 || true
             sleep 10

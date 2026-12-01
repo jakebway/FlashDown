@@ -100,7 +100,7 @@ struct BrowserScreen: View {
                 .padding(.bottom, 14 + bottomInset)
             }
         }
-        .animation(.easeInOut(duration: 0.22), value: hidden)
+        .animation(.easeOut(duration: 0.14), value: hidden)
         // The keyboard floats over the page instead of resizing the layout, so the find bar rides on top of it.
         .overlay(alignment: .bottom) {
             if finding { findBar.padding(.bottom, keyboard > 0 ? keyboard : 60 + bottomInset) }
@@ -144,9 +144,7 @@ struct BrowserScreen: View {
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(.ultraThinMaterial, in: Capsule())
-            .overlay(Capsule().stroke(Theme.stroke))
-            .shadow(color: .black.opacity(0.35), radius: 8, y: 2)
+            .modifier(GlassPill())
         }
     }
 
@@ -192,10 +190,7 @@ struct BrowserScreen: View {
         }
         .foregroundStyle(.white)
         .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-        .background(Theme.card.opacity(0.88), in: Capsule())
-        .overlay(Capsule().stroke(Theme.stroke))
-        .shadow(color: .black.opacity(0.6), radius: 12, y: 4)
+        .modifier(GlassPill())
     }
 
     private func barButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
@@ -594,6 +589,20 @@ struct PageFilesSheet: View {
                     .padding(10).background(Theme.bolt, in: Circle())
             }
             .buttonStyle(.plain)
+        }
+    }
+}
+
+
+/// Liquid Glass on iOS 26 and later (the same material Safari's own floating controls use); frosted material before that.
+struct GlassPill: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular.interactive(), in: Capsule())
+        } else {
+            content
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay(Capsule().stroke(Theme.stroke))
         }
     }
 }
