@@ -12,11 +12,11 @@ cx = cy = S // 2
 
 def lerp(a, b, t): return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
 
-# background: soft white-to-grey, like Safari / Chrome tiles
+# background: dark, fading to black
 img = Image.new("RGB", (S, S))
 px = ImageDraw.Draw(img)
 for y in range(S):
-    px.line([(0, y), (S, y)], fill=lerp((255, 255, 255), (222, 229, 240), y / S))
+    px.line([(0, y), (S, y)], fill=lerp((26, 26, 36), (0, 0, 0), y / S))
 
 R_OUT = int(S * 0.43)      # outside of the colour ring
 R_RING_IN = int(S * 0.33)  # inside of the colour ring
@@ -33,7 +33,7 @@ def pie(draw, r, a0, a1, fill):
 
 # soft shadow under the whole badge
 sh = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-ImageDraw.Draw(sh).ellipse((cx - R_OUT, cy - R_OUT + 60, cx + R_OUT, cy + R_OUT + 60), fill=(20, 40, 90, 90))
+ImageDraw.Draw(sh).ellipse((cx - R_OUT, cy - R_OUT + 60, cx + R_OUT, cy + R_OUT + 60), fill=(0, 0, 0, 200))
 sh = sh.filter(ImageFilter.GaussianBlur(70))
 img.paste(sh, (0, 0), sh)
 d = ImageDraw.Draw(img)
@@ -43,8 +43,8 @@ RED, GREEN, YELLOW = (234, 67, 53), (52, 168, 83), (251, 188, 5)
 pie(d, R_OUT, -150, -30, RED)
 pie(d, R_OUT, 90, 210, GREEN)
 pie(d, R_OUT, -30, 90, YELLOW)
-d.ellipse((cx - R_RING_IN, cy - R_RING_IN, cx + R_RING_IN, cy + R_RING_IN), fill=(255, 255, 255))
-d.ellipse((cx - R_WHITE, cy - R_WHITE, cx + R_WHITE, cy + R_WHITE), fill=(255, 255, 255))
+d.ellipse((cx - R_RING_IN, cy - R_RING_IN, cx + R_RING_IN, cy + R_RING_IN), fill=(8, 8, 12))
+d.ellipse((cx - R_WHITE, cy - R_WHITE, cx + R_WHITE, cy + R_WHITE), fill=(8, 8, 12))
 
 # blue disc with a vertical gradient
 disc = Image.new("RGB", (S, S))

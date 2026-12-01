@@ -65,7 +65,7 @@ You can also open `flashdown://get?url=<link>` from anywhere.
 ## Inside the browser
 
 - **Download links are caught automatically.** Tap a file link and it goes to the turbo engine instead of crawling along in the page.
-- **⚡ button** in the toolbar lists every video and file on the current page, with a badge showing how many it found. Download one or all.
+- **Downloads work like Safari.** Tap a file link and it lands in FlashDown. Press and hold any video on a page to download or play it.
 - **Built-in video downloader.** FlashDown watches what the page loads, so a video shows up under *Videos & audio* as soon as it starts playing. Direct files (MP4, WebM, MP3...) go straight to the turbo engine. Streaming videos (HLS / `.m3u8`) are offered in every quality, fetched piece by piece over many connections, decrypted when they use standard AES-128, and joined into one file (`.mp4` for fragmented-MP4 streams, `.ts` otherwise, which VLC and Infuse play).
 - **Hold a video to save it.** Press and hold any video on a page to download it (or play it) straight from the pop-up.
 - **Built-in player & video library.** A *Videos* tab lists everything you've downloaded with thumbnails and durations. The player has Picture in Picture, AirPlay, speed control, background audio and remembers where you stopped. Videos can also be streamed from the page before you download them.

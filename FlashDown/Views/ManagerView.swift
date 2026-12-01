@@ -38,6 +38,26 @@ struct ManagerView: View {
 
 // MARK: - Downloads
 
+enum DownloadFilter: String, CaseIterable, Identifiable {
+    case all = "All", active = "Active", video = "Video", audio = "Audio", images = "Images", docs = "Documents", archives = "Archives", other = "Other"
+    var id: String { rawValue }
+
+    func matches(_ item: DownloadItem) -> Bool {
+        let ext = (item.name as NSString).pathExtension.lowercased()
+        switch self {
+        case .all: return true
+        case .active: return item.state != .done
+        case .video: return Media.video.contains(ext)
+        case .audio: return Media.audio.contains(ext)
+        case .images: return ["jpg", "jpeg", "png", "gif", "heic", "webp", "bmp", "tiff", "svg"].contains(ext)
+        case .docs: return ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "rtf", "epub", "csv", "pages", "numbers", "key", "cbz", "cbr"].contains(ext)
+        case .archives: return ["zip", "rar", "7z", "tar", "gz", "bz2", "xz", "dmg", "iso", "ipa", "apk", "pkg"].contains(ext)
+        case .other:
+            return !DownloadFilter.allCases.filter { ![.all, .active, .other].contains($0) }.contains { $0.matches(item) }
+        }
+    }
+}
+
 struct DownloadsView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var dm: DownloadManager
@@ -45,28 +65,84 @@ struct DownloadsView: View {
     @State private var addText = ""
     @State private var preview: URL?
     @State private var share: ShareItem?
+    @State private var filter: DownloadFilter = .all
+    @State private var query = ""
+
+    private var shown: [DownloadItem] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return dm.items.filter { filter.matches($0) && (q.isEmpty || $0.name.lowercased().contains(q)) }
+    }
+
+    private func open(_ item: DownloadItem) {
+        if item.state == .done, let u = item.fileURL, FileManager.default.fileExists(atPath: u.path) { app.openFile(u) { preview = $0 } }
+    }
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 14) {
-                    SpeedCard()
-                    if dm.items.isEmpty {
-                        VStack(spacing: 10) {
-                            Image(systemName: "arrow.down.to.line.circle").font(.system(size: 46)).foregroundStyle(Theme.secondary)
-                            Text("Nothing downloading").font(.headline).foregroundStyle(.white)
+            List {
+                SpeedCard()
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 4, trailing: 14))
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(DownloadFilter.allCases) { f in
+                            Button { filter = f } label: {
+                                Text(f.rawValue).font(.footnote.weight(.semibold))
+                                    .foregroundStyle(filter == f ? Color.black : Color.white)
+                                    .padding(.horizontal, 14).padding(.vertical, 7)
+                                    .background(filter == f ? Theme.blue : Theme.card2, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                }
+                .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+                if shown.isEmpty {
+                    VStack(spacing: 10) {
+                        Image(systemName: "arrow.down.to.line.circle").font(.system(size: 46)).foregroundStyle(Theme.secondary)
+                        Text(dm.items.isEmpty ? "Nothing downloading" : "Nothing here").font(.headline).foregroundStyle(.white)
+                        if dm.items.isEmpty {
                             Text("Open a download link in the browser, paste a link with the + button, or send one from Safari. See Settings for the one-tap Safari button.")
                                 .font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center)
                         }
-                        .padding(.top, 40).padding(.horizontal, 24)
                     }
-                    ForEach(dm.items) { item in
-                        DownloadRow(item: item, onOpen: { if let u = item.fileURL, FileManager.default.fileExists(atPath: u.path) { app.openFile(u) { preview = $0 } } },
-                                    onShare: { if let u = item.fileURL { share = ShareItem(items: [u]) } })
-                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 30).padding(.horizontal, 24)
+                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
                 }
-                .padding(14)
+                ForEach(shown) { item in
+                    DownloadRow(item: item, onOpen: { open(item) },
+                                onShare: { if let u = item.fileURL { share = ShareItem(items: [u]) } })
+                        .listRowBackground(Color.clear).listRowSeparator(.hidden)
+                        .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
+                        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+                            switch item.state {
+                            case .done:
+                                Button { open(item) } label: { Label("Open", systemImage: "play.fill") }.tint(Theme.blue)
+                            case .paused:
+                                Button { dm.resume(item.id) } label: { Label("Resume", systemImage: "play.fill") }.tint(Theme.green)
+                            case .failed:
+                                Button { item.chunks == nil ? dm.retry(item.id) : dm.resume(item.id) } label: { Label("Retry", systemImage: "arrow.clockwise") }.tint(Theme.green)
+                            default:
+                                Button { dm.pause(item.id) } label: { Label("Pause", systemImage: "pause.fill") }.tint(Theme.bolt)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button(role: .destructive) { dm.remove(item.id, deleteFile: item.state == .done) } label: {
+                                Label(item.state == .done ? "Delete" : "Cancel", systemImage: "trash")
+                            }
+                            if item.state == .done {
+                                Button { dm.remove(item.id) } label: { Label("Remove", systemImage: "xmark.circle") }.tint(.gray)
+                                Button { if let u = item.fileURL { share = ShareItem(items: [u]) } } label: { Label("Share", systemImage: "square.and.arrow.up") }.tint(Theme.blue)
+                            }
+                        }
+                }
             }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic))
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Downloads")
             .navigationBarTitleDisplayMode(.inline)

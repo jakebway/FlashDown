@@ -5,16 +5,17 @@ import UniformTypeIdentifiers
 // MARK: - Look
 
 enum Theme {
-    static let bg = Color(red: 0.03, green: 0.05, blue: 0.09)
-    static let card = Color(red: 0.07, green: 0.10, blue: 0.16)
-    static let card2 = Color(red: 0.11, green: 0.15, blue: 0.23)
+    static let bg = Color.black
+    static let card = Color(red: 0.065, green: 0.062, blue: 0.085)
+    static let card2 = Color(red: 0.125, green: 0.115, blue: 0.165)
     static let stroke = Color.white.opacity(0.08)
     static let secondary = Color(white: 0.62)
-    static let blue = Color(red: 0.18, green: 0.48, blue: 1.0)
+    /// The accent colour (lavender). Named "blue" from the earlier theme.
+    static let blue = Color(red: 0.66, green: 0.56, blue: 0.97)
     static let bolt = Color(red: 1.0, green: 0.82, blue: 0.10)
     static let green = Color(red: 0.20, green: 0.78, blue: 0.40)
     static let red = Color(red: 0.92, green: 0.26, blue: 0.21)
-    static let gradient = LinearGradient(colors: [Color(red: 0.28, green: 0.62, blue: 1.0), Color(red: 0.05, green: 0.30, blue: 0.85)],
+    static let gradient = LinearGradient(colors: [Color(red: 0.78, green: 0.70, blue: 1.0), Color(red: 0.55, green: 0.42, blue: 0.93)],
                                          startPoint: .top, endPoint: .bottom)
 }
 

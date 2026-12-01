@@ -60,14 +60,12 @@ struct BrowserScreen: View {
 
     @State private var showTabs = false
     @State private var showLibrary = false
-    @State private var showFiles = false
     @State private var share: ShareItem?
     @State private var finding = false
     @State private var findText = ""
     @State private var keyboard: CGFloat = 0
     @State private var quality: VariantChoice?
 
-    private var badge: Int { max(tab.fileCount, tab.media.count) }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
     var body: some View {
@@ -112,7 +110,6 @@ struct BrowserScreen: View {
         }
         .sheet(isPresented: $showTabs) { TabsView() }
         .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
-        .sheet(isPresented: $showFiles) { PageFilesSheet(tab: tab) }
         .sheet(item: $share) { item in ShareSheet(items: item.items) }
         .confirmationDialog("Video on this page", isPresented: Binding(get: { tab.pressed != nil }, set: { if !$0 { tab.pressed = nil } }),
                             titleVisibility: .visible) {
@@ -122,7 +119,6 @@ struct BrowserScreen: View {
                 }
                 Button("Play · \(MediaActions.label(m))") { MediaActions.play(m, tab: tab, app: app) }
             }
-            Button("All Videos & Files on This Page") { showFiles = true }
             Button("Cancel", role: .cancel) {}
         }
         .overlay {
@@ -142,9 +138,6 @@ struct BrowserScreen: View {
             HStack(spacing: 8) {
                 Image(systemName: tab.url?.scheme == "https" ? "lock.fill" : "globe").font(.system(size: 11))
                 Text(host).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if badge > 0 {
-                    Image(systemName: "bolt.fill").font(.system(size: 11)).foregroundStyle(Theme.bolt)
-                }
                 SpeedText(font: .system(size: 11, weight: .bold))
             }
             .foregroundStyle(.white)
@@ -181,21 +174,6 @@ struct BrowserScreen: View {
         HStack(spacing: 0) {
             barButton("chevron.left", enabled: tab.canGoBack) { tab.back() }
             barButton("chevron.right", enabled: tab.canGoForward) { tab.forward() }
-            Button { showFiles = true } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "bolt.fill").font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(badge > 0 ? Theme.bolt : Theme.secondary)
-                    if badge > 0 {
-                        Text("\(min(badge, 99))")
-                            .font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
-                            .padding(.horizontal, 4).padding(.vertical, 1)
-                            .background(Theme.bolt, in: Capsule())
-                            .offset(x: 15, y: -10)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 60)
-                .contentShape(Rectangle())
-            }
             Button { app.openDownloads() } label: { DownloadsButtonLabel() }
             Button {
                 tab.takeSnapshot()
