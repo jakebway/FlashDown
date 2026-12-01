@@ -156,7 +156,11 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     weak var tab: BrowserTab?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let u = body["url"] as? String else { return }
-        tab?.addMedia(url: u, contentType: (body["ct"] as? String) ?? "")
+        if (body["press"] as? Bool) == true {
+            tab?.videoPressed(url: u)
+        } else {
+            tab?.addMedia(url: u, contentType: (body["ct"] as? String) ?? "")
+        }
     }
 }
 
@@ -185,6 +189,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var desktopMode = false
     @Published var findFound = true
     @Published var media: [MediaItem] = []
+    /// Set when a video is held down; the browser screen offers to download or play these.
+    @Published var pressed: [MediaItem]?
     /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
     @Published var chromeHidden = false
     private var travel: CGFloat = 0
@@ -245,6 +251,33 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (!e || !e.currentSrc || /^blob:/.test(e.currentSrc)) return;
         post(e.currentSrc, 'video/*');
       }
+      var pressTimer = null, px = 0, py = 0;
+      function videoAt(x, y) {
+        try {
+          var els = document.elementsFromPoint(x, y);
+          for (var i = 0; i < els.length; i++) { if (els[i].tagName === 'VIDEO') return els[i]; }
+        } catch (e) {}
+        return null;
+      }
+      document.addEventListener('touchstart', function(ev) {
+        clearTimeout(pressTimer);
+        if (ev.touches.length !== 1) return;
+        px = ev.touches[0].clientX; py = ev.touches[0].clientY;
+        pressTimer = setTimeout(function() {
+          var v = videoAt(px, py);
+          if (!v) return;
+          var u = v.currentSrc || v.src || '';
+          try { window.webkit.messageHandlers.fdMedia.postMessage({url: /^https?:/i.test(u) ? u : '', ct: 'video/*', press: true}); } catch (e) {}
+        }, 550);
+      }, {capture: true, passive: true});
+      document.addEventListener('touchmove', function(ev) {
+        var t = ev.touches[0];
+        if (t && Math.abs(t.clientX - px) < 12 && Math.abs(t.clientY - py) < 12) return;
+        clearTimeout(pressTimer);
+      }, {capture: true, passive: true});
+      ['touchend', 'touchcancel'].forEach(function(n) {
+        document.addEventListener(n, function() { clearTimeout(pressTimer); }, {capture: true, passive: true});
+      });
       ['loadstart', 'loadedmetadata', 'play'].forEach(function(t) {
         document.addEventListener(t, function(ev) { el(ev.target); }, true);
       });
@@ -435,6 +468,19 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     // MARK: Handing a file to the download engine
+
+    func videoPressed(url: String) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        if !url.isEmpty { addMedia(url: url, contentType: "video/*") }
+        var list: [MediaItem] = []
+        if let m = media.first(where: { $0.url == url }) { list.append(m) }
+        for m in media.reversed() where list.count < 3 && !list.contains(where: { $0.url == m.url }) { list.append(m) }
+        if list.isEmpty {
+            AppState.shared.show("No downloadable video found yet. Press play first, then hold the video again.")
+        } else {
+            pressed = list
+        }
+    }
 
     func addMedia(url: String, contentType: String) {
         guard !media.contains(where: { $0.url == url }), media.count < 80 else { return }

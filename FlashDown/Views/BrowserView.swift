@@ -65,6 +65,7 @@ struct BrowserScreen: View {
     @State private var finding = false
     @State private var findText = ""
     @State private var keyboard: CGFloat = 0
+    @State private var quality: VariantChoice?
 
     private var badge: Int { max(tab.fileCount, tab.media.count) }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
@@ -113,6 +114,26 @@ struct BrowserScreen: View {
         .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
         .sheet(isPresented: $showFiles) { PageFilesSheet(tab: tab) }
         .sheet(item: $share) { item in ShareSheet(items: item.items) }
+        .confirmationDialog("Video on this page", isPresented: Binding(get: { tab.pressed != nil }, set: { if !$0 { tab.pressed = nil } }),
+                            titleVisibility: .visible) {
+            ForEach(tab.pressed ?? []) { m in
+                Button("Download · \(MediaActions.label(m))") {
+                    MediaActions.download(m, tab: tab, app: app, choose: { quality = $0 }, started: {})
+                }
+                Button("Play · \(MediaActions.label(m))") { MediaActions.play(m, tab: tab, app: app) }
+            }
+            Button("All Videos & Files on This Page") { showFiles = true }
+            Button("Cancel", role: .cancel) {}
+        }
+        .overlay {
+            Color.clear.allowsHitTesting(false)
+                .confirmationDialog("Choose a quality", isPresented: Binding(get: { quality != nil }, set: { if !$0 { quality = nil } }),
+                                    titleVisibility: .visible, presenting: quality) { c in
+                    ForEach(c.variants) { v in
+                        Button(v.label) { MediaActions.startHLS(v, c, app: app) }
+                    }
+                }
+        }
     }
 
     /// The small floating bar shown while the full bars are tucked away. Tap it (or scroll up) to bring them back.
@@ -471,7 +492,6 @@ struct PageFilesSheet: View {
     @State private var files: [PageFile] = []
     @State private var loading = true
     @State private var choice: VariantChoice?
-    @State private var working: UUID?
 
     private var otherFiles: [PageFile] {
         let have = Set(tab.media.map { $0.url })
@@ -528,8 +548,8 @@ struct PageFilesSheet: View {
                                 titleVisibility: .visible, presenting: choice) { c in
                 ForEach(c.variants) { v in
                     Button(v.label) {
-                        DownloadManager.shared.addHLS(url: v.url, headers: c.headers, name: c.title)
-                        started()
+                        MediaActions.startHLS(v, c, app: app)
+                        dismiss()
                     }
                 }
             }
@@ -548,73 +568,31 @@ struct PageFilesSheet: View {
         dismiss()
     }
 
-    private func name(for m: MediaItem) -> String {
-        var t = m.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        if t.isEmpty { t = URL(string: m.url).map { Net.nameFromURL($0) } ?? "video" }
-        if t.count > 80 { t = String(t.prefix(80)) }
-        return t
-    }
-
-    private func ext(for m: MediaItem) -> String {
-        let e = ((URL(string: m.url)?.pathExtension) ?? "").lowercased()
-        if !e.isEmpty && e.count <= 5 { return e }
-        return m.kind == .audio ? "mp3" : "mp4"
-    }
+    private func name(for m: MediaItem) -> String { MediaActions.title(m) }
 
     private func mediaRow(_ m: MediaItem) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Image(systemName: m.kind == .audio ? "music.note" : "play.rectangle.fill")
                 .foregroundStyle(Theme.blue).frame(width: 28)
             VStack(alignment: .leading, spacing: 2) {
                 Text(name(for: m)).foregroundStyle(.white).lineLimit(2)
-                Text(label(for: m)).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+                Text(MediaActions.label(m)).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
             }
             Spacer(minLength: 6)
-            Button { download(m) } label: {
-                Group {
-                    if working == m.id { ProgressView().tint(.black) }
-                    else { Image(systemName: "bolt.fill").foregroundStyle(.black) }
-                }
-                .frame(width: 22, height: 22)
-                .padding(10).background(Theme.bolt, in: Circle())
+            Button { MediaActions.play(m, tab: tab, app: app, before: { dismiss() }) } label: {
+                Image(systemName: "play.fill").foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .padding(10).background(Theme.card2, in: Circle())
             }
             .buttonStyle(.plain)
-        }
-    }
-
-    private func label(for m: MediaItem) -> String {
-        let host = URL(string: m.url)?.host ?? ""
-        switch m.kind {
-        case .hls: return "Stream · \(host)"
-        case .audio: return "Audio · \(host)"
-        case .video: return "\(ext(for: m).uppercased()) · \(host)"
-        }
-    }
-
-    private func download(_ m: MediaItem) {
-        guard let u = URL(string: m.url) else { return }
-        let title = name(for: m)
-        if m.kind != .hls {
-            tab.handOff(u, name: title + "." + ext(for: m))
-            dismiss()
-            return
-        }
-        working = m.id
-        tab.requestHeaders(for: u) { headers in
-            Task { @MainActor in
-                defer { working = nil }
-                do {
-                    let list = try await HLS.variants(url: u, headers: headers)
-                    if list.count > 1 {
-                        choice = VariantChoice(title: title, headers: headers, variants: list)
-                    } else {
-                        DownloadManager.shared.addHLS(url: list.first?.url ?? u, headers: headers, name: title)
-                        started()
-                    }
-                } catch {
-                    app.show("Couldn't read that video stream.")
-                }
+            Button {
+                MediaActions.download(m, tab: tab, app: app, choose: { choice = $0 }, started: { started() })
+            } label: {
+                Image(systemName: "bolt.fill").foregroundStyle(.black)
+                    .frame(width: 22, height: 22)
+                    .padding(10).background(Theme.bolt, in: Circle())
             }
+            .buttonStyle(.plain)
         }
     }
 

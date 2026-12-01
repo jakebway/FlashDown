@@ -13,8 +13,9 @@ final class AppState: ObservableObject {
     static let shared = AppState()
 
     @Published var showManager = false
-    @Published var managerTab = 0           // 0 Downloads, 1 Files, 2 Settings
+    @Published var managerTab = 0           // 0 Downloads, 1 Files, 2 Settings, 3 Videos
     @Published var toast: Toast?
+    @Published var playing: PlayerItem?
     @Published var clipboardOffer = false
     private var lastPasteboardChange = UIPasteboard.general.changeCount
 

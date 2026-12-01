@@ -12,6 +12,9 @@ struct ManagerView: View {
                 .tabItem { Label("Downloads", systemImage: "bolt.fill") }
                 .badge(downloads.items.filter { $0.isActive || $0.state == .queued }.count)
                 .tag(0)
+            VideosView()
+                .tabItem { Label("Videos", systemImage: "play.rectangle.fill") }
+                .tag(3)
             FilesView()
                 .tabItem { Label("Files", systemImage: "folder.fill") }
                 .tag(1)
@@ -21,6 +24,7 @@ struct ManagerView: View {
         }
         .tint(Theme.blue)
         .background(Theme.bg.ignoresSafeArea())
+        .fullScreenCover(item: $app.playing) { PlayerScreen(item: $0) }
         .ignoresSafeArea(.container, edges: .horizontal)
         .overlay(alignment: .top) {
             if let toast = app.toast {
@@ -57,7 +61,7 @@ struct DownloadsView: View {
                         .padding(.top, 40).padding(.horizontal, 24)
                     }
                     ForEach(dm.items) { item in
-                        DownloadRow(item: item, onOpen: { if let u = item.fileURL, FileManager.default.fileExists(atPath: u.path) { preview = u } },
+                        DownloadRow(item: item, onOpen: { if let u = item.fileURL, FileManager.default.fileExists(atPath: u.path) { app.openFile(u) { preview = $0 } } },
                                     onShare: { if let u = item.fileURL { share = ShareItem(items: [u]) } })
                     }
                 }
@@ -350,7 +354,7 @@ struct FolderView: View {
             }
             .contextMenu { menu(url) }
         } else {
-            Button { preview = url } label: {
+            Button { app.openFile(url) { preview = $0 } } label: {
                 HStack(spacing: 12) {
                     Image(systemName: symbol(for: url)).foregroundStyle(Theme.bolt).font(.title3).frame(width: 30)
                     VStack(alignment: .leading, spacing: 2) {
