@@ -15,14 +15,16 @@ struct DownloadItem: Identifiable, Codable, Equatable {
     var chunks: [Chunk]? = nil
     var added = Date()
     var finishedName: String? = nil
+    var isHLS: Bool? = nil
     // not saved
     var speed: Double = 0
 
     enum CodingKeys: String, CodingKey {
-        case id, url, name, headers, total, received, state, message, turbo, chunks, added, finishedName
+        case id, url, name, headers, total, received, state, message, turbo, chunks, added, finishedName, isHLS
     }
 
     var progress: Double { total > 0 ? min(1, Double(received) / Double(total)) : 0 }
+    var hls: Bool { isHLS ?? false }
     var isActive: Bool { state == .starting || state == .downloading }
     var fileURL: URL? { finishedName.map { Paths.downloads.appendingPathComponent($0) } }
 }
@@ -66,6 +68,7 @@ final class DownloadManager: ObservableObject {
 
     private var engines: [UUID: SegmentedDownloader] = [:]
     private var singles: [UUID: SingleDownloader] = [:]
+    private var hlsEngines: [UUID: HLSDownloader] = [:]
     private var lastBytes: [UUID: Int64] = [:]
     private var triedSingle = Set<UUID>()
     private var timer: Timer?
@@ -100,6 +103,20 @@ final class DownloadManager: ObservableObject {
         if h["User-Agent"] == nil { h["User-Agent"] = Net.userAgent }
         h["Accept-Encoding"] = "identity"
         let item = DownloadItem(url: url.absoluteString, name: Paths.sanitize(name ?? Net.nameFromURL(url)), headers: h)
+        items.insert(item, at: 0)
+        askForNotifications()
+        save()
+        pump()
+        return item.id
+    }
+
+    /// A streaming video (.m3u8): every piece is fetched in parallel and joined into one video file.
+    @discardableResult
+    func addHLS(url: URL, headers: [String: String] = [:], name: String) -> UUID? {
+        var h = headers
+        if h["User-Agent"] == nil { h["User-Agent"] = Net.userAgent }
+        var item = DownloadItem(url: url.absoluteString, name: Paths.sanitize(name.isEmpty ? "video" : name), headers: h)
+        item.isHLS = true
         items.insert(item, at: 0)
         askForNotifications()
         save()
@@ -186,6 +203,7 @@ final class DownloadManager: ObservableObject {
     private func begin(_ item: DownloadItem) async {
         guard let url = URL(string: item.url) else { fail(item.id, "That link isn't valid."); return }
         let id = item.id
+        if item.hls { launchHLS(id: id, url: url, headers: item.headers); return }
         let part = partialURL(id)
         if let chunks = item.chunks, FileManager.default.fileExists(atPath: part.path) {
             launchTurbo(id: id, url: url, headers: item.headers, total: item.total, chunks: chunks)
@@ -244,6 +262,34 @@ final class DownloadManager: ObservableObject {
         engine.start()
     }
 
+    private func hlsWorkDir(_ id: UUID) -> URL { Paths.partial.appendingPathComponent(id.uuidString + "-hls", isDirectory: true) }
+
+    private func launchHLS(id: UUID, url: URL, headers: [String: String]) {
+        guard let i = index(id) else { return }
+        items[i].state = .downloading
+        items[i].turbo = true
+        items[i].message = ""
+        items[i].received = 0
+        let engine = HLSDownloader(url: url, headers: headers, workDir: hlsWorkDir(id), concurrency: min(16, max(4, settings.maxConnections)))
+        engine.onFinish = { [weak self] error, file, ext in
+            DispatchQueue.main.async { self?.hlsFinished(id, error: error, file: file, ext: ext) }
+        }
+        hlsEngines[id] = engine
+        engine.start()
+    }
+
+    private func hlsFinished(_ id: UUID, error: Error?, file: URL?, ext: String) {
+        hlsEngines[id] = nil
+        guard let i = index(id), items[i].state == .downloading else { return }
+        if error == nil, let file = file {
+            complete(id, source: file, ext: ext)
+            try? FileManager.default.removeItem(at: hlsWorkDir(id))
+            return
+        }
+        try? FileManager.default.removeItem(at: hlsWorkDir(id))
+        fail(id, friendly(error ?? URLError(.unknown)))
+    }
+
     private func launchSingle(id: UUID, url: URL, headers: [String: String]) {
         guard let i = index(id) else { return }
         items[i].state = .downloading
@@ -293,11 +339,13 @@ final class DownloadManager: ObservableObject {
         if error == nil { complete(id) } else { fail(id, friendly(error!)) }
     }
 
-    private func complete(_ id: UUID) {
+    private func complete(_ id: UUID, source: URL? = nil, ext: String? = nil) {
         guard let i = index(id) else { return }
-        let dest = Paths.unique(in: Paths.downloads, name: items[i].name)
+        var name = items[i].name
+        if let ext = ext, !name.lowercased().hasSuffix("." + ext) { name += "." + ext }
+        let dest = Paths.unique(in: Paths.downloads, name: name)
         do {
-            try FileManager.default.moveItem(at: partialURL(id), to: dest)
+            try FileManager.default.moveItem(at: source ?? partialURL(id), to: dest)
         } catch {
             fail(id, "Couldn't save the file: \(error.localizedDescription)")
             return
@@ -339,6 +387,7 @@ final class DownloadManager: ObservableObject {
             engines[id] = nil
         }
         if let s = singles[id] { s.cancel(); singles[id] = nil; items[i].received = 0 }
+        if let h = hlsEngines[id] { h.cancel(); hlsEngines[id] = nil; items[i].received = 0; items[i].total = 0 }
         items[i].state = .paused
         items[i].message = "Paused"
         items[i].speed = 0
@@ -371,6 +420,7 @@ final class DownloadManager: ObservableObject {
         guard let i = index(id) else { return }
         engines[id]?.cancel(); engines[id] = nil
         singles[id]?.cancel(); singles[id] = nil
+        hlsEngines[id]?.cancel(); hlsEngines[id] = nil
         try? FileManager.default.removeItem(at: partialURL(id))
         if deleteFile, let f = items[i].fileURL { try? FileManager.default.removeItem(at: f) }
         items.remove(at: i)
@@ -392,6 +442,11 @@ final class DownloadManager: ObservableObject {
         var total = 0.0
         for i in items.indices where items[i].isActive {
             let id = items[i].id
+            if let h = hlsEngines[id] {
+                let st = h.stats()
+                items[i].received = st.bytes
+                if st.done > 0 { items[i].total = Int64(Double(st.bytes) / Double(st.done) * Double(st.total)) }
+            }
             let now = items[i].received
             let delta = Double(now - (lastBytes[id] ?? now))
             lastBytes[id] = now

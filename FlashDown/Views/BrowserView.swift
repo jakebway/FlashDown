@@ -66,6 +66,7 @@ struct BrowserScreen: View {
     @State private var findText = ""
     @State private var keyboard: CGFloat = 0
 
+    private var badge: Int { max(tab.fileCount, tab.media.count) }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
     var body: some View {
@@ -120,7 +121,7 @@ struct BrowserScreen: View {
             HStack(spacing: 8) {
                 Image(systemName: tab.url?.scheme == "https" ? "lock.fill" : "globe").font(.system(size: 11))
                 Text(host).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                if tab.fileCount > 0 {
+                if badge > 0 {
                     Image(systemName: "bolt.fill").font(.system(size: 11)).foregroundStyle(Theme.bolt)
                 }
                 SpeedText(font: .system(size: 11, weight: .bold))
@@ -162,9 +163,9 @@ struct BrowserScreen: View {
             Button { showFiles = true } label: {
                 ZStack(alignment: .topTrailing) {
                     Image(systemName: "bolt.fill").font(.system(size: 25, weight: .semibold))
-                        .foregroundStyle(tab.fileCount > 0 ? Theme.bolt : Theme.secondary)
-                    if tab.fileCount > 0 {
-                        Text("\(min(tab.fileCount, 99))")
+                        .foregroundStyle(badge > 0 ? Theme.bolt : Theme.secondary)
+                    if badge > 0 {
+                        Text("\(min(badge, 99))")
                             .font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Theme.bolt, in: Capsule())
@@ -455,7 +456,13 @@ struct LibrarySheet: View {
     }
 }
 
-// MARK: - Files found on the page
+// MARK: - Videos and files found on the page
+
+struct VariantChoice {
+    var title: String
+    var headers: [String: String]
+    var variants: [HLSVariant]
+}
 
 struct PageFilesSheet: View {
     @ObservedObject var tab: BrowserTab
@@ -463,57 +470,68 @@ struct PageFilesSheet: View {
     @EnvironmentObject var app: AppState
     @State private var files: [PageFile] = []
     @State private var loading = true
+    @State private var choice: VariantChoice?
+    @State private var working: UUID?
+
+    private var otherFiles: [PageFile] {
+        let have = Set(tab.media.map { $0.url })
+        return files.filter { !have.contains($0.url) }
+    }
 
     var body: some View {
         NavigationStack {
             Group {
-                if loading {
+                if loading && tab.media.isEmpty {
                     ProgressView().tint(.white).frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else if files.isEmpty {
+                } else if tab.media.isEmpty && otherFiles.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "bolt.slash").font(.system(size: 40)).foregroundStyle(Theme.secondary)
-                        Text("No downloadable files on this page").foregroundStyle(Theme.secondary)
-                        Text("Tap a download link and FlashDown grabs it automatically.").font(.footnote)
-                            .foregroundStyle(Theme.secondary).multilineTextAlignment(.center).padding(.horizontal, 30)
+                        Text("No videos or files found yet").foregroundStyle(Theme.secondary)
+                        Text("Press play on the video, then open this again. Videos appear here as soon as the page starts loading them.")
+                            .font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).padding(.horizontal, 30)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
-                    List(files) { f in
-                        HStack(spacing: 12) {
-                            Image(systemName: f.kind == "media" ? "play.rectangle.fill" : "doc.fill")
-                                .foregroundStyle(Theme.blue).frame(width: 28)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(f.title).foregroundStyle(.white).lineLimit(2)
-                                Text(f.url).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+                    List {
+                        if !tab.media.isEmpty {
+                            Section("Videos & audio") {
+                                ForEach(tab.media) { m in mediaRow(m) }
                             }
-                            Spacer(minLength: 6)
-                            Button {
-                                if let u = URL(string: f.url) { tab.handOff(u) }
-                            } label: {
-                                Image(systemName: "bolt.fill").foregroundStyle(.black)
-                                    .padding(10).background(Theme.bolt, in: Circle())
-                            }
-                            .buttonStyle(.plain)
+                            .listRowBackground(Theme.card)
                         }
-                        .listRowBackground(Theme.card)
+                        if !otherFiles.isEmpty {
+                            Section("Files") {
+                                ForEach(otherFiles) { f in fileRow(f) }
+                            }
+                            .listRowBackground(Theme.card)
+                        }
                     }
-                    .listStyle(.plain)
+                    .listStyle(.insetGrouped)
                     .scrollContentBackground(.hidden)
                 }
             }
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Files on this page")
+            .navigationTitle("On this page")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    if files.count > 1 {
-                        Button("Download All") {
-                            for f in files { if let u = URL(string: f.url) { tab.handOff(u) } }
+                    if otherFiles.count > 1 {
+                        Button("Download All Files") {
+                            for f in otherFiles { if let u = URL(string: f.url) { tab.handOff(u) } }
                             dismiss()
                         }
                     }
                 }
                 ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
+            }
+            .confirmationDialog("Choose a quality", isPresented: Binding(get: { choice != nil }, set: { if !$0 { choice = nil } }),
+                                titleVisibility: .visible, presenting: choice) { c in
+                ForEach(c.variants) { v in
+                    Button(v.label) {
+                        DownloadManager.shared.addHLS(url: v.url, headers: c.headers, name: c.title)
+                        started()
+                    }
+                }
             }
         }
         .onAppear {
@@ -522,6 +540,101 @@ struct PageFilesSheet: View {
                 tab.fileCount = found.count
                 loading = false
             }
+        }
+    }
+
+    private func started() {
+        app.show("Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
+        dismiss()
+    }
+
+    private func name(for m: MediaItem) -> String {
+        var t = m.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if t.isEmpty { t = URL(string: m.url).map { Net.nameFromURL($0) } ?? "video" }
+        if t.count > 80 { t = String(t.prefix(80)) }
+        return t
+    }
+
+    private func ext(for m: MediaItem) -> String {
+        let e = ((URL(string: m.url)?.pathExtension) ?? "").lowercased()
+        if !e.isEmpty && e.count <= 5 { return e }
+        return m.kind == .audio ? "mp3" : "mp4"
+    }
+
+    private func mediaRow(_ m: MediaItem) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: m.kind == .audio ? "music.note" : "play.rectangle.fill")
+                .foregroundStyle(Theme.blue).frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name(for: m)).foregroundStyle(.white).lineLimit(2)
+                Text(label(for: m)).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button { download(m) } label: {
+                Group {
+                    if working == m.id { ProgressView().tint(.black) }
+                    else { Image(systemName: "bolt.fill").foregroundStyle(.black) }
+                }
+                .frame(width: 22, height: 22)
+                .padding(10).background(Theme.bolt, in: Circle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func label(for m: MediaItem) -> String {
+        let host = URL(string: m.url)?.host ?? ""
+        switch m.kind {
+        case .hls: return "Stream · \(host)"
+        case .audio: return "Audio · \(host)"
+        case .video: return "\(ext(for: m).uppercased()) · \(host)"
+        }
+    }
+
+    private func download(_ m: MediaItem) {
+        guard let u = URL(string: m.url) else { return }
+        let title = name(for: m)
+        if m.kind != .hls {
+            tab.handOff(u, name: title + "." + ext(for: m))
+            dismiss()
+            return
+        }
+        working = m.id
+        tab.requestHeaders(for: u) { headers in
+            Task { @MainActor in
+                defer { working = nil }
+                do {
+                    let list = try await HLS.variants(url: u, headers: headers)
+                    if list.count > 1 {
+                        choice = VariantChoice(title: title, headers: headers, variants: list)
+                    } else {
+                        DownloadManager.shared.addHLS(url: list.first?.url ?? u, headers: headers, name: title)
+                        started()
+                    }
+                } catch {
+                    app.show("Couldn't read that video stream.")
+                }
+            }
+        }
+    }
+
+    private func fileRow(_ f: PageFile) -> some View {
+        HStack(spacing: 12) {
+            Image(systemName: f.kind == "media" ? "play.rectangle.fill" : "doc.fill")
+                .foregroundStyle(Theme.blue).frame(width: 28)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(f.title).foregroundStyle(.white).lineLimit(2)
+                Text(f.url).font(.caption2).foregroundStyle(Theme.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 6)
+            Button {
+                if let u = URL(string: f.url) { tab.handOff(u); dismiss() }
+            } label: {
+                Image(systemName: "bolt.fill").foregroundStyle(.black)
+                    .frame(width: 22, height: 22)
+                    .padding(10).background(Theme.bolt, in: Circle())
+            }
+            .buttonStyle(.plain)
         }
     }
 }

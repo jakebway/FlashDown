@@ -219,7 +219,7 @@ struct DownloadRow: View {
             parts.append(item.total > 0 ? "\(Fmt.bytes(item.received)) of \(Fmt.bytes(item.total))" : Fmt.bytes(item.received))
             if item.speed > 0 { parts.append(Fmt.speed(item.speed)) }
             if item.total > 0, item.speed > 0 { parts.append(Fmt.eta(Double(item.total - item.received) / item.speed)) }
-            if item.turbo { parts.append("turbo") }
+            if item.hls { parts.append("stream") } else if item.turbo { parts.append("turbo") }
             return parts.filter { !$0.isEmpty }.joined(separator: " · ")
         }
     }

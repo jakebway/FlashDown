@@ -25,6 +25,7 @@ Safari's calm, Chrome's tabs, Opera's built-in blocker, and a turbo downloader t
 | ⚡ **Turbo downloads** | Every file is cut into small pieces and fetched over up to 32 separate connections at once, then stitched back together on disk. |
 | 🚫 **No ads, no pop-ups, no redirects** | An EasyList-based blocker filters ads before they load. Pages that weren't touched can't open pop-ups, hijack the tab, or bounce you to another site. |
 | 🧭 **A real browser** | Tabs with previews, private tabs, bookmarks, history, find in page, desktop-site mode, pull to refresh. Google is your home page. |
+| 🎬 **Video downloader** | Finds the videos a page is playing (direct MP4s and HLS streams), lets you pick a quality, and saves them with the turbo engine. |
 | 📲 **Rescue slow Safari downloads** | One tap sends a link from Safari to FlashDown (see below). |
 | 📁 **Files-friendly** | Everything lands in **Files › On My iPhone › FlashDown › Downloads**, plus a built-in file browser to preview, share, rename and delete. |
 | 🔋 **Keeps going** | Optional background mode keeps big downloads running when you leave the app. Pause and resume survive a relaunch. |
@@ -64,7 +65,9 @@ You can also open `flashdown://get?url=<link>` from anywhere.
 ## Inside the browser
 
 - **Download links are caught automatically.** Tap a file link and it goes to the turbo engine instead of crawling along in the page.
-- **⚡ button** in the toolbar lists every file and video on the current page, with a badge showing how many it found. Download one or all.
+- **⚡ button** in the toolbar lists every video and file on the current page, with a badge showing how many it found. Download one or all.
+- **Built-in video downloader.** FlashDown watches what the page loads, so a video shows up under *Videos & audio* as soon as it starts playing. Direct files (MP4, WebM, MP3...) go straight to the turbo engine. Streaming videos (HLS / `.m3u8`) are offered in every quality, fetched piece by piece over many connections, decrypted when they use standard AES-128, and joined into one file (`.mp4` for fragmented-MP4 streams, `.ts` otherwise, which VLC and Infuse play).
+  Not supported: copy-protected (DRM) streams, MPEG-DASH, and videos the page assembles in memory (`blob:`).
 - **Redirect and pop-up guard.** Only a page you actually touched can open a new window or change the tab's site. Blocked attempts show a banner with an *Open anyway* button. Scripted `alert()` spam is silenced too.
 - **Looks like Safari to websites**, so sites don't serve in-app-browser junk.
 

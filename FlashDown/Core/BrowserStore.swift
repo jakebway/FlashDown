@@ -142,6 +142,24 @@ final class FullBleedWebView: WKWebView {
     override var safeAreaInsets: UIEdgeInsets { return .zero }
 }
 
+struct MediaItem: Identifiable, Hashable {
+    enum Kind: String { case video, audio, hls }
+    let id = UUID()
+    var url: String
+    var kind: Kind
+    var title: String
+}
+
+/// Receives the video and audio addresses the page's own scripts reveal (see `BrowserTab.sniffScript`).
+@MainActor
+final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
+    weak var tab: BrowserTab?
+    func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard let body = message.body as? [String: Any], let u = body["url"] as? String else { return }
+        tab?.addMedia(url: u, contentType: (body["ct"] as? String) ?? "")
+    }
+}
+
 struct PageFile: Identifiable, Hashable {
     let id = UUID()
     var url: String
@@ -166,6 +184,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var fileCount = 0
     @Published var desktopMode = false
     @Published var findFound = true
+    @Published var media: [MediaItem] = []
     /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
     @Published var chromeHidden = false
     private var travel: CGFloat = 0
@@ -188,6 +207,50 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     })();
     """
 
+    /// Runs in every frame before the page does. It watches fetch(), XMLHttpRequest and <video>/<audio> elements and
+    /// reports any video or audio address it sees (streaming pieces like .ts and .m4s are skipped).
+    private static let sniffScript = #"""
+    (function(){
+      if (window.__fdHook) return; window.__fdHook = true;
+      var seen = {};
+      var seg = /\.(ts|m4s|cmfv|cmfa|vtt|srt)(\?|#|$)/i;
+      var media = /\.(mp4|m4v|webm|mov|mkv|m3u8|mp3|m4a|aac|ogg|oga|flac|wav)(\?|#|$)/i;
+      function post(u, ct) {
+        try { u = new URL(u, location.href).href; } catch (e) { return; }
+        if (!/^https?:/i.test(u) || seen[u]) return;
+        ct = ct || '';
+        if (seg.test(u) || /mp2t|iso\.segment/i.test(ct)) return;
+        if (!(media.test(u) || /^(video|audio)\//i.test(ct) || /mpegurl/i.test(ct))) return;
+        seen[u] = 1;
+        try { window.webkit.messageHandlers.fdMedia.postMessage({url: u, ct: ct}); } catch (e) {}
+      }
+      var f = window.fetch;
+      if (f) window.fetch = function() {
+        var a = arguments[0], u = (a && a.url) ? a.url : String(a);
+        post(u, '');
+        var p = f.apply(this, arguments);
+        try { p.then(function(r) { try { post(r.url || u, r.headers.get('content-type')); } catch (e) {} }).catch(function() {}); } catch (e) {}
+        return p;
+      };
+      var o = XMLHttpRequest.prototype.open;
+      XMLHttpRequest.prototype.open = function(m, u) {
+        var x = this; x.__fdu = u;
+        try { post(u, ''); } catch (e) {}
+        x.addEventListener('readystatechange', function() {
+          if (x.readyState === 2) { try { post(x.responseURL || x.__fdu, x.getResponseHeader('content-type')); } catch (e) {} }
+        });
+        return o.apply(this, arguments);
+      };
+      function el(e) {
+        if (!e || !e.currentSrc || /^blob:/.test(e.currentSrc)) return;
+        post(e.currentSrc, 'video/*');
+      }
+      ['loadstart', 'loadedmetadata', 'play'].forEach(function(t) {
+        document.addEventListener(t, function(ev) { el(ev.target); }, true);
+      });
+    })();
+    """#
+
     private static let fileExtensions: Set<String> = [
         "zip", "rar", "7z", "tar", "gz", "tgz", "bz2", "xz", "iso", "dmg", "pkg", "ipa", "apk", "exe", "msi", "deb",
         "cbz", "cbr", "cb7", "epub", "mobi", "torrent", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "csv",
@@ -209,12 +272,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if isPrivate { cfg.websiteDataStore = WKWebsiteDataStore.nonPersistent() }
         for list in Shield.shared.lists { cfg.userContentController.add(list) }
         cfg.userContentController.addUserScript(WKUserScript(source: Self.guardScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        cfg.userContentController.addUserScript(WKUserScript(source: Self.sniffScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
+        let mediaHandler = MediaMessageHandler()
+        cfg.userContentController.add(mediaHandler, name: "fdMedia")
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false     // no pop-ups without a real tap
         cfg.allowsInlineMediaPlayback = true
         cfg.mediaTypesRequiringUserActionForPlayback = .all                // no autoplaying video ads
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         webView = FullBleedWebView(frame: .zero, configuration: cfg)
         super.init()
+        mediaHandler.tab = self
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -369,21 +436,43 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     // MARK: Handing a file to the download engine
 
-    func handOff(_ url: URL, name: String? = nil) {
+    func addMedia(url: String, contentType: String) {
+        guard !media.contains(where: { $0.url == url }), media.count < 80 else { return }
+        let path = (url.lowercased().split(separator: "?").first.map(String.init) ?? url.lowercased())
+        let ct = contentType.lowercased()
+        var kind: MediaItem.Kind = .video
+        if path.hasSuffix(".m3u8") || ct.contains("mpegurl") {
+            kind = .hls
+        } else if ct.hasPrefix("audio") || ["mp3", "m4a", "aac", "ogg", "oga", "flac", "wav"].contains((path as NSString).pathExtension) {
+            kind = .audio
+        }
+        media.append(MediaItem(url: url, kind: kind, title: title))
+    }
+
+    /// The cookies, referrer and browser identity this page would send, so a logged-in download works.
+    func requestHeaders(for url: URL, _ done: @escaping ([String: String]) -> Void) {
         let page = self.url
-        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { [weak self] cookies in
+        webView.configuration.websiteDataStore.httpCookieStore.getAllCookies { cookies in
             DispatchQueue.main.async {
-                guard let self = self else { return }
                 let host = url.host ?? ""
                 let mine = cookies.filter {
                     let d = $0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain
                     return host == d || host.hasSuffix("." + d)
                 }
                 var headers = HTTPCookie.requestHeaderFields(with: mine)
-                if let page = page { headers["Referer"] = page.absoluteString }
-                if DownloadManager.shared.add(url: url, headers: headers, name: name) != nil {
-                    AppState.shared.show("Downloading with FlashDown", actionTitle: "View") { AppState.shared.openDownloads() }
+                if let page = page {
+                    headers["Referer"] = page.absoluteString
+                    if let scheme = page.scheme, let h = page.host { headers["Origin"] = "\(scheme)://\(h)" }
                 }
+                done(headers)
+            }
+        }
+    }
+
+    func handOff(_ url: URL, name: String? = nil) {
+        requestHeaders(for: url) { headers in
+            if DownloadManager.shared.add(url: url, headers: headers, name: name) != nil {
+                AppState.shared.show("Downloading with FlashDown", actionTitle: "View") { AppState.shared.openDownloads() }
             }
         }
     }
@@ -468,7 +557,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         decisionHandler(.allow)
     }
 
-    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { setChrome(hidden: false) }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        setChrome(hidden: false)
+        media.removeAll()
+    }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.scrollView.refreshControl?.endRefreshing()
