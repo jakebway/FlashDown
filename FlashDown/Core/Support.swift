@@ -145,6 +145,13 @@ enum Presenter {
         return vc
     }
 
+    /// The window's own safe-area insets (status bar, home indicator). Unlike SwiftUI's, these never include the keyboard.
+    static func windowInsets() -> UIEdgeInsets {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let windows = scenes.flatMap { $0.windows }
+        return (windows.first(where: { $0.isKeyWindow }) ?? windows.first)?.safeAreaInsets ?? .zero
+    }
+
     static func alert(title: String, message: String, input: String? = nil, cancelable: Bool,
                       done: @escaping (_ ok: Bool, _ text: String?) -> Void) {
         guard let host = top() else { done(false, nil); return }

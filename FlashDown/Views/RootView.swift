@@ -32,16 +32,17 @@ struct RootView: View {
             let side = max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing)
             let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
             let guardW: CGFloat = wide ? 124 : 0
+            let insets = Presenter.windowInsets()
             content(guardW: guardW)
-                .padding(.top, geo.safeAreaInsets.top)
+                .padding(.top, insets.top)
                 .environment(\.cameraGuard, guardW)
                 .environment(\.stripInset, side)
-                .environment(\.bottomInset, geo.safeAreaInsets.bottom)
+                .environment(\.bottomInset, insets.bottom)
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
-        // Draw under EVERY system area (status strip, status bar, home indicator): the page gets the whole screen.
-        // The top and bottom insets are added back by hand where controls need them.
-        .ignoresSafeArea(.container, edges: .all)
+        // Draw under EVERY system area (status strip, status bar, home indicator) and ignore the keyboard too, so
+        // opening it never squeezes the layout. The insets are added back by hand where controls need them.
+        .ignoresSafeArea(.all, edges: .all)
         .background(Theme.bg.ignoresSafeArea())
         .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
         .task { await store.start() }

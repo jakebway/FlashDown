@@ -64,6 +64,7 @@ struct BrowserScreen: View {
     @State private var share: ShareItem?
     @State private var finding = false
     @State private var findText = ""
+    @State private var keyboard: CGFloat = 0
 
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
@@ -92,13 +93,21 @@ struct BrowserScreen: View {
                     .transition(.opacity)
                 }
             }
-            if finding { findBar }
             if !hidden {
                 bottomBar
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
         .animation(.easeInOut(duration: 0.22), value: hidden)
+        // The keyboard floats over the page instead of resizing the layout, so the find bar rides on top of it.
+        .overlay(alignment: .bottom) {
+            if finding { findBar.padding(.bottom, keyboard > 0 ? keyboard : 60 + bottomInset) }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
+            if let end = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue {
+                keyboard = max(0, UIScreen.main.bounds.height - end.origin.y)
+            }
+        }
         .sheet(isPresented: $showTabs) { TabsView() }
         .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
         .sheet(isPresented: $showFiles) { PageFilesSheet(tab: tab) }
