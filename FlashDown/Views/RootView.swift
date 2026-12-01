@@ -5,6 +5,7 @@ import SwiftUI
 private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct CameraGuardKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 private struct BottomInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+private struct TopInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
 extension EnvironmentValues {
     var stripInset: CGFloat {
         get { self[StripInsetKey.self] }
@@ -17,6 +18,11 @@ extension EnvironmentValues {
         set { self[CameraGuardKey.self] = newValue }
     }
     /// The home-indicator height. The app draws under every system area, so the bottom bar adds this itself.
+    /// The status-bar height. The page draws under it; only the address bubble steps below it.
+    var topInset: CGFloat {
+        get { self[TopInsetKey.self] }
+        set { self[TopInsetKey.self] = newValue }
+    }
     var bottomInset: CGFloat {
         get { self[BottomInsetKey.self] }
         set { self[BottomInsetKey.self] = newValue }
@@ -34,7 +40,7 @@ struct RootView: View {
             let guardW: CGFloat = wide ? 124 : 0
             let insets = Presenter.windowInsets()
             content(guardW: guardW)
-                .padding(.top, insets.top)
+                .environment(\.topInset, insets.top)
                 .environment(\.cameraGuard, guardW)
                 .environment(\.stripInset, side)
                 .environment(\.bottomInset, insets.bottom)
@@ -62,7 +68,7 @@ struct RootView: View {
                         .transition(.move(edge: .top).combined(with: .opacity))
                 }
             }
-            .padding(.top, 54)
+            .padding(.top, Presenter.windowInsets().top + 8)
             .padding(.leading, 14)
             .padding(.trailing, 14 + guardW)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.toast?.id)

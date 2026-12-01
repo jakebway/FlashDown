@@ -58,6 +58,7 @@ struct BrowserScreen: View {
     @Environment(\.stripInset) private var strip
     @Environment(\.bottomInset) private var bottomInset
     @Environment(\.cameraGuard) private var cameraGuard
+    @Environment(\.topInset) private var topInset
 
     @State private var showTabs = false
     @State private var showLibrary = false
@@ -75,7 +76,7 @@ struct BrowserScreen: View {
                 Theme.bg
                 WebContainer(webView: tab.webView)
                     .padding(.trailing, settings.fillStrip ? 0 : strip)
-                    .padding(.top, hidden ? 0 : 50)
+                    .padding(.top, hidden ? 0 : topInset + 50)
                 // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
                 // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
                 GeometryReader { geo in
@@ -86,15 +87,15 @@ struct BrowserScreen: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, 12).padding(.trailing, 12 + cameraGuard)
-                    .padding(.top, hidden ? 4 : 5)
+                    .padding(.top, hidden ? max(4, (topInset - 24) / 2) : topInset + 5)
                 }
-                .frame(height: 50)
+                .frame(height: topInset + 50)
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
                         .tint(Theme.bolt)
                         .scaleEffect(x: 1, y: 0.6)
-                        .padding(.top, hidden ? 0 : 50)
+                        .padding(.top, hidden ? 0 : topInset + 50)
                 }
                 // Floating controls, bottom right (where the thumb is on the Duo, and clear of the camera corner).
                 VStack {
