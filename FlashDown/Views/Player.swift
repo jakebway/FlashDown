@@ -168,6 +168,11 @@ extension AppState {
 
 // MARK: - Video library
 
+enum VideoSort: String, CaseIterable, Identifiable {
+    case newest = "Newest", name = "Name", size = "Largest"
+    var id: String { rawValue }
+}
+
 struct VideoEntry: Identifiable, Hashable {
     var id: URL { url }
     let url: URL
@@ -240,7 +245,7 @@ struct VideosView: View {
     @EnvironmentObject var dm: DownloadManager
     @State private var entries: [VideoEntry] = []
     @State private var query = ""
-    @State private var searching = false
+    @State private var sort: VideoSort = .newest
     @State private var share: ShareItem?
     @State private var renaming: VideoEntry?
     @State private var renameText = ""
@@ -248,15 +253,33 @@ struct VideosView: View {
     private var doneCount: Int { dm.items.filter { $0.state == .done }.count }
     private var shown: [VideoEntry] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty ? entries : entries.filter { $0.url.lastPathComponent.lowercased().contains(q) }
+        let base = q.isEmpty ? entries : entries.filter { $0.url.lastPathComponent.lowercased().contains(q) }
+        switch sort {
+        case .newest: return base.sorted { $0.date > $1.date }
+        case .name: return base.sorted { $0.url.lastPathComponent.localizedCaseInsensitiveCompare($1.url.lastPathComponent) == .orderedAscending }
+        case .size: return base.sorted { $0.size > $1.size }
+        }
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(title: "Videos") {
-                GlassIconButton("magnifyingglass") { searching.toggle(); if !searching { query = "" } }
+            TopZone {
+                ScreenHeader(title: "Videos", onBack: { app.showManager = false }) { EmptyView() }
+                GlassSearchField(text: $query, prompt: "Search videos")
+                HStack {
+                    Text("\(entries.count) \(entries.count == 1 ? "video" : "videos") · \(Fmt.bytes(entries.reduce(0) { $0 + $1.size }))")
+                        .font(.footnote).foregroundStyle(Theme.secondary)
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.bottom, 6)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(VideoSort.allCases) { o in FilterChip(title: o.rawValue, selected: sort == o) { sort = o } }
+                    }
+                    .padding(.horizontal, 14)
+                }
+                .padding(.bottom, 8)
             }
-            if searching { GlassSearchField(text: $query, prompt: "Search videos") }
             Group {
                 if entries.isEmpty {
                     VStack(spacing: 10) {

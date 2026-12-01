@@ -53,13 +53,43 @@ struct ScreenHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 10) {
             if let onBack { GlassIconButton("chevron.left", action: onBack) }
-            Text(title).font(.system(size: 28, weight: .bold)).foregroundStyle(.white).lineLimit(1)
+            Text(title).font(.system(size: 26, weight: .bold)).foregroundStyle(.white).lineLimit(1)
             Spacer(minLength: 8)
             trailing()
         }
         .padding(.leading, 14)
-        .padding(.trailing, 12 + cameraGuard)
+        .padding(.trailing, 12)
         .padding(.vertical, 6)
+    }
+}
+
+/// The static top of a screen. It stays left of the camera and status widget (so nothing tappable hides there), and
+/// is at least as tall as that corner, so the scrolling content below never starts underneath it.
+struct TopZone<Content: View>: View {
+    let content: () -> Content
+    @Environment(\.cameraGuard) private var cameraGuard
+
+    init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
+
+    var body: some View {
+        VStack(spacing: 0) { content() }
+            .padding(.trailing, cameraGuard)
+            .frame(maxWidth: .infinity, minHeight: cameraGuard > 0 ? max(0, 172 - Presenter.windowInsets().top) : 0, alignment: .top)
+    }
+}
+
+struct FilterChip: View {
+    let title: String
+    let selected: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.footnote.weight(.semibold))
+                .foregroundStyle(selected ? Color.black : Color.white)
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(selected ? Theme.blue : Theme.card2, in: Capsule())
+        }
+        .buttonStyle(.plain)
     }
 }
 

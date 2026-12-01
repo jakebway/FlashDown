@@ -14,7 +14,6 @@ struct ManagerView: View {
                 Theme.bg
                 Group {
                     switch app.managerTab {
-                    case 1: FilesView()
                     case 2: SettingsView()
                     case 3: VideosView()
                     default: DownloadsView()
@@ -57,10 +56,6 @@ struct ManagerView: View {
     /// The same floating Liquid Glass pill as the browser, so the whole app moves the same way.
     private var navPill: some View {
         VStack(spacing: 0) {
-            Button { app.showManager = false } label: {
-                Image(systemName: "globe").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 54, height: 54).contentShape(Rectangle())
-            }
             tabButton("arrow.down.circle.fill", tag: 0)
                 .overlay(alignment: .topTrailing) {
                     if active > 0 {
@@ -71,8 +66,6 @@ struct ManagerView: View {
                     }
                 }
             tabButton("play.rectangle.fill", tag: 3)
-            tabButton("folder.fill", tag: 1)
-            tabButton("gearshape.fill", tag: 2)
         }
         .padding(.vertical, 6)
         .modifier(GlassPill())
@@ -133,11 +126,13 @@ struct DownloadsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(title: "Downloads") {
+            TopZone {
+            ScreenHeader(title: "Downloads", onBack: { app.showManager = false }) {
                 GlassIconButton("magnifyingglass") { searching.toggle(); if !searching { query = "" } }
                 Menu {
                     Button { addText = ""; showAdd = true } label: { Label("Add Link…", systemImage: "link.badge.plus") }
                     Button { app.downloadClipboard() } label: { Label("Paste & Download", systemImage: "doc.on.clipboard") }
+                    Button { Paths.showInFiles() } label: { Label("Show in Files App", systemImage: "folder") }
                     Divider()
                     Button { dm.pauseAll() } label: { Label("Pause All", systemImage: "pause.fill") }
                     Button { dm.resumeAll() } label: { Label("Resume All", systemImage: "play.fill") }
@@ -145,10 +140,7 @@ struct DownloadsView: View {
                 } label: { GlassIcon(name: "plus") }
             }
             if searching { GlassSearchField(text: $query, prompt: "Search downloads") }
-            List {
-                SpeedCard()
-                    .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                    .listRowInsets(EdgeInsets(top: 8, leading: 14, bottom: 4, trailing: 14))
+            SpeedCard().padding(.horizontal, 14).padding(.bottom, 8)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(DownloadFilter.allCases) { f in
@@ -163,8 +155,8 @@ struct DownloadsView: View {
                     }
                     .padding(.horizontal, 14)
                 }
-                .listRowBackground(Color.clear).listRowSeparator(.hidden)
-                .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            }
+            List {
                 if shown.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "arrow.down.to.line.circle").font(.system(size: 46)).foregroundStyle(Theme.secondary)
@@ -235,16 +227,16 @@ struct SpeedCard: View {
             HStack(alignment: .firstTextBaseline) {
                 Image(systemName: "bolt.fill").foregroundStyle(Theme.bolt)
                 Text(dm.totalSpeed > 0 ? Fmt.speed(dm.totalSpeed) : "Idle")
-                    .font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+                    .font(.system(size: 24, weight: .heavy, design: .rounded)).foregroundStyle(.white)
                     .contentTransition(.numericText())
                 Spacer()
                 let n = dm.items.filter { $0.isActive }.count
                 Text(n == 0 ? "" : "\(n) active").font(.subheadline).foregroundStyle(Theme.secondary)
             }
             Sparkline(values: dm.speedHistory)
-                .frame(height: 46)
+                .frame(height: 28)
         }
-        .padding(16)
+        .padding(.horizontal, 14).padding(.vertical, 10)
         .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke))
     }
@@ -539,7 +531,20 @@ struct SettingsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScreenHeader(title: "Settings") { EmptyView() }
+            TopZone {
+                ScreenHeader(title: "Settings", onBack: { app.showManager = false }) { EmptyView() }
+                HStack(spacing: 12) {
+                    Image(systemName: "bolt.fill").font(.system(size: 22, weight: .bold)).foregroundStyle(.black)
+                        .frame(width: 46, height: 46)
+                        .background(Theme.blue, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("FlashDown").font(.headline).foregroundStyle(.white)
+                        Text("Version 1.0 · browser and download manager").font(.caption).foregroundStyle(Theme.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).padding(.vertical, 6)
+            }
             Form {
                 Section {
                     Stepper(value: $settings.maxConnections, in: 4...32) {
@@ -601,10 +606,6 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.card)
 
-                Section {
-                    HStack { Text("FlashDown"); Spacer(); Text("1.0").foregroundStyle(Theme.secondary) }
-                }
-                .listRowBackground(Theme.card)
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())

@@ -57,6 +57,7 @@ struct BrowserScreen: View {
     @EnvironmentObject var settings: AppSettings
     @Environment(\.stripInset) private var strip
     @Environment(\.bottomInset) private var bottomInset
+    @Environment(\.cameraGuard) private var cameraGuard
 
     @State private var showTabs = false
     @State private var showLibrary = false
@@ -76,11 +77,18 @@ struct BrowserScreen: View {
                     .padding(.trailing, settings.fillStrip ? 0 : strip)
                     .padding(.top, hidden ? 0 : 50)
                 // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
-                if hidden {
-                    topPill.transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
-                } else {
-                    AddressBar(tab: tab).transition(.scale(scale: 0.85, anchor: .top).combined(with: .opacity))
+                // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
+                GeometryReader { geo in
+                    let full = max(140, geo.size.width - 24 - cameraGuard)
+                    HStack(spacing: 0) {
+                        Spacer(minLength: 0)
+                        AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, full) : full)
+                        Spacer(minLength: 0)
+                    }
+                    .padding(.leading, 12).padding(.trailing, 12 + cameraGuard)
+                    .padding(.top, hidden ? 4 : 5)
                 }
+                .frame(height: 50)
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
@@ -134,21 +142,6 @@ struct BrowserScreen: View {
                     }
                 }
         }
-    }
-
-    /// What's left of the address bubble while the page is scrolling: just the site, at the top centre. Tap it to bring everything back.
-    private var topPill: some View {
-        Button { tab.setChrome(hidden: false) } label: {
-            HStack(spacing: 5) {
-                Image(systemName: tab.url?.scheme == "https" ? "lock.fill" : "globe").font(.system(size: 9))
-                Text(host).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-            }
-            .foregroundStyle(.white)
-            .padding(.horizontal, 12).padding(.vertical, 5)
-            .modifier(GlassPill())
-        }
-        .buttonStyle(.plain)
-        .padding(.top, 4)
     }
 
     private var host: String {
@@ -229,6 +222,7 @@ struct BrowserScreen: View {
                 } label: { Label("Copy Link", systemImage: "link") }
             }
             Button { tab.goHome() } label: { Label("Home", systemImage: "house") }
+            Button { app.managerTab = 2; app.showManager = true } label: { Label("Settings", systemImage: "gearshape") }
             Divider()
             Text("Blocked \(store.blockedTotal) pop-ups and redirects")
         } label: {
@@ -267,6 +261,8 @@ struct SpeedText: View {
 
 struct AddressBar: View {
     @ObservedObject var tab: BrowserTab
+    var compact = false
+    var width: CGFloat? = nil
     @State private var text = ""
     @FocusState private var focused: Bool
     @Environment(\.cameraGuard) private var cameraGuard
@@ -278,33 +274,40 @@ struct AddressBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            HStack(spacing: 8) {
+        HStack(spacing: compact ? 0 : 8) {
+            HStack(spacing: compact ? 5 : 8) {
                 Image(systemName: tab.isPrivate ? "eyeglasses" : (tab.url?.scheme == "https" ? "lock.fill" : "globe"))
-                    .font(.system(size: 13)).foregroundStyle(tab.isPrivate ? Theme.bolt : Theme.secondary)
+                    .font(.system(size: compact ? 9 : 13)).foregroundStyle(tab.isPrivate ? Theme.bolt : Theme.secondary)
                 TextField("Search or enter address", text: $text)
                     .focused($focused)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .keyboardType(.webSearch)
                     .submitLabel(.go)
+                    .font(.system(size: compact ? 12 : 17, weight: compact ? .semibold : .regular))
                     .foregroundStyle(.white)
                     .multilineTextAlignment(focused ? .leading : .center)
+                    .disabled(compact)
                     .onSubmit { tab.load(text); focused = false }
-                if focused && !text.isEmpty {
+                if focused && !text.isEmpty && !compact {
                     Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary) }
                 }
             }
             Button { tab.reloadOrStop() } label: {
                 Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
                     .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
+                    .frame(width: compact ? 0 : 30, height: compact ? 0 : 30)
+                    .opacity(compact ? 0 : 1)
             }
             .buttonStyle(.plain)
+            .disabled(compact)
         }
-        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 5)
+        .padding(.leading, compact ? 10 : 14).padding(.trailing, compact ? 10 : 8).padding(.vertical, compact ? 4 : 5)
+        .frame(width: width)
         .modifier(GlassPill())
-        .padding(.leading, 12).padding(.trailing, 12 + cameraGuard).padding(.top, 5)
+        .overlay {
+            if compact { Color.clear.contentShape(Capsule()).onTapGesture { tab.setChrome(hidden: false) } }
+        }
         .onAppear { text = display }
         .onChange(of: tab.url) { _, _ in if !focused { text = display } }
         .onChange(of: tab.id) { _, _ in text = display }
