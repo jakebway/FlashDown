@@ -152,17 +152,18 @@ struct BrowserScreen: View {
             barButton("chevron.right", enabled: tab.canGoForward) { tab.forward() }
             Button { showFiles = true } label: {
                 ZStack(alignment: .topTrailing) {
-                    Image(systemName: "bolt.fill").font(.system(size: 20, weight: .semibold))
+                    Image(systemName: "bolt.fill").font(.system(size: 25, weight: .semibold))
                         .foregroundStyle(tab.fileCount > 0 ? Theme.bolt : Theme.secondary)
                     if tab.fileCount > 0 {
                         Text("\(min(tab.fileCount, 99))")
                             .font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(Theme.bolt, in: Capsule())
-                            .offset(x: 12, y: -8)
+                            .offset(x: 15, y: -10)
                     }
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .contentShape(Rectangle())
             }
             Button { app.openDownloads() } label: { DownloadsButtonLabel() }
             Button {
@@ -170,10 +171,11 @@ struct BrowserScreen: View {
                 showTabs = true
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 5).stroke(.white, lineWidth: 2).frame(width: 22, height: 22)
-                    Text("\(store.tabs.count)").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
+                    RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: 2.5).frame(width: 28, height: 28)
+                    Text("\(store.tabs.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
                 }
-                .frame(maxWidth: .infinity, minHeight: 44)
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .contentShape(Rectangle())
             }
             menu
         }
@@ -186,8 +188,9 @@ struct BrowserScreen: View {
 
     private func barButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 19, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
+            Image(systemName: symbol).font(.system(size: 24, weight: .semibold))
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .contentShape(Rectangle())
                 .opacity(enabled ? 1 : 0.3)
         }
         .disabled(!enabled)
@@ -224,8 +227,9 @@ struct BrowserScreen: View {
             Divider()
             Text("Blocked \(store.blockedTotal) pop-ups and redirects")
         } label: {
-            Image(systemName: "ellipsis.circle").font(.system(size: 21))
-                .frame(maxWidth: .infinity, minHeight: 44)
+            Image(systemName: "ellipsis.circle").font(.system(size: 27))
+                .frame(maxWidth: .infinity, minHeight: 60)
+                .contentShape(Rectangle())
         }
     }
 }
@@ -235,13 +239,14 @@ struct DownloadsButtonLabel: View {
     @EnvironmentObject var dm: DownloadManager
     var body: some View {
         VStack(spacing: 1) {
-            Image(systemName: "arrow.down.circle.fill").font(.system(size: 21))
+            Image(systemName: "arrow.down.circle.fill").font(.system(size: 27))
                 .foregroundStyle(dm.totalSpeed > 0 ? Theme.blue : .white)
             if dm.totalSpeed > 0 {
-                Text(Fmt.speed(dm.totalSpeed)).font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.blue)
+                Text(Fmt.speed(dm.totalSpeed)).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.blue)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .frame(maxWidth: .infinity, minHeight: 60)
+        .contentShape(Rectangle())
     }
 }
 
