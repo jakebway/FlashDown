@@ -1,10 +1,33 @@
 import SwiftUI
 
+/// How much room the system reserves on one side (the iPhone Duo's status strip). The app draws under it, so the
+/// page fills the whole screen like Safari, and only the controls that could hit the camera corner step around it.
+private struct StripInsetKey: EnvironmentKey { static let defaultValue: CGFloat = 0 }
+extension EnvironmentValues {
+    var stripInset: CGFloat {
+        get { self[StripInsetKey.self] }
+        set { self[StripInsetKey.self] = newValue }
+    }
+}
+
 struct RootView: View {
     @EnvironmentObject var app: AppState
     @EnvironmentObject var store: BrowserStore
 
     var body: some View {
+        GeometryReader { geo in
+            let side = max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing)
+            content
+                .environment(\.stripInset, side)
+                .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea(.container, edges: .horizontal)
+        .background(Theme.bg.ignoresSafeArea())
+        .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
+        .task { await store.start() }
+    }
+
+    private var content: some View {
         ZStack(alignment: .top) {
             Theme.bg.ignoresSafeArea()
             BrowserView()
@@ -23,8 +46,6 @@ struct RootView: View {
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.toast?.id)
             .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.clipboardOffer)
         }
-        .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
-        .task { await store.start() }
     }
 }
 

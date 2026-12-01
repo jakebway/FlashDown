@@ -198,6 +198,7 @@ struct AddressBar: View {
     @ObservedObject var tab: BrowserTab
     @State private var text = ""
     @FocusState private var focused: Bool
+    @Environment(\.stripInset) private var strip
 
     private var display: String {
         guard let u = tab.url, u.scheme?.hasPrefix("http") == true else { return "" }
@@ -231,7 +232,7 @@ struct AddressBar: View {
                     .frame(width: 36, height: 36)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 8)
+        .padding(.leading, 12).padding(.trailing, 12 + strip).padding(.vertical, 8)
         .background(Theme.bg)
         .onAppear { text = display }
         .onChange(of: tab.url) { _, _ in if !focused { text = display } }

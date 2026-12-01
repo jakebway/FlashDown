@@ -20,6 +20,7 @@ struct ManagerView: View {
         }
         .tint(Theme.blue)
         .background(Theme.bg.ignoresSafeArea())
+        .ignoresSafeArea(.container, edges: .horizontal)
         .overlay(alignment: .top) {
             if let toast = app.toast {
                 ToastView(toast: toast).padding(.horizontal, 14).padding(.top, 54)
@@ -68,7 +69,7 @@ struct DownloadsView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     Button { app.showManager = false } label: { Label("Browser", systemImage: "chevron.left") }
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Button { addText = ""; showAdd = true } label: { Label("Add Link…", systemImage: "link.badge.plus") }
                         Button { app.downloadClipboard() } label: { Label("Paste & Download", systemImage: "doc.on.clipboard") }
@@ -293,7 +294,7 @@ struct FolderView: View {
                     Button { app.showManager = false } label: { Label("Browser", systemImage: "chevron.left") }
                 }
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: .topBarLeading) {
                 Menu {
                     Button { Paths.showInFiles() } label: { Label("Open in Files App", systemImage: "folder.badge.gearshape") }
                     Button {
