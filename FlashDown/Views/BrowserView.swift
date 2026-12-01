@@ -68,6 +68,8 @@ struct BrowserScreen: View {
     @State private var keyboard: CGFloat = 0
     @State private var quality: VariantChoice?
 
+    /// The address bubble shares the status-bar row (the left and middle of it are empty), so the page starts right under it.
+    private var band: CGFloat { max(topInset, 50) }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
     var body: some View {
@@ -76,7 +78,7 @@ struct BrowserScreen: View {
                 Theme.bg
                 WebContainer(webView: tab.webView)
                     .padding(.trailing, settings.fillStrip ? 0 : strip)
-                    .padding(.top, hidden ? 0 : topInset + 50)
+                    .padding(.top, hidden ? 0 : band)
                 // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
                 // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
                 GeometryReader { geo in
@@ -87,15 +89,15 @@ struct BrowserScreen: View {
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, 12).padding(.trailing, 12 + cameraGuard)
-                    .padding(.top, hidden ? max(4, (topInset - 24) / 2) : topInset + 5)
+                    .padding(.top, hidden ? max(4, (topInset - 24) / 2) : max(5, (topInset - 40) / 2))
                 }
-                .frame(height: topInset + 50)
+                .frame(height: band)
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
                         .tint(Theme.bolt)
                         .scaleEffect(x: 1, y: 0.6)
-                        .padding(.top, hidden ? 0 : topInset + 50)
+                        .padding(.top, hidden ? 0 : band)
                 }
                 // Floating controls, bottom right (where the thumb is on the Duo, and clear of the camera corner).
                 VStack {
