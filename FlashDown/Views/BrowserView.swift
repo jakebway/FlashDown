@@ -84,18 +84,20 @@ struct BrowserScreen: View {
                         .tint(Theme.bolt)
                         .scaleEffect(x: 1, y: 0.6)
                 }
-                if hidden {
-                    VStack {
-                        Spacer()
-                        miniPill
+                // Floating controls, bottom right (where the thumb is on the Duo, and clear of the camera corner).
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer(minLength: 0)
+                        if hidden {
+                            miniPill.transition(.opacity)
+                        } else {
+                            bottomBar.transition(.move(edge: .trailing).combined(with: .opacity))
+                        }
                     }
-                    .padding(.bottom, 10 + bottomInset)
-                    .transition(.opacity)
                 }
-            }
-            if !hidden {
-                bottomBar
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
+                .padding(.trailing, 12)
+                .padding(.bottom, 14 + bottomInset)
             }
         }
         .animation(.easeInOut(duration: 0.22), value: hidden)
@@ -171,7 +173,7 @@ struct BrowserScreen: View {
     }
 
     private var bottomBar: some View {
-        HStack(spacing: 0) {
+        VStack(spacing: 0) {
             barButton("chevron.left", enabled: tab.canGoBack) { tab.back() }
             barButton("chevron.right", enabled: tab.canGoForward) { tab.forward() }
             Button { app.openDownloads() } label: { DownloadsButtonLabel() }
@@ -180,25 +182,26 @@ struct BrowserScreen: View {
                 showTabs = true
             } label: {
                 ZStack {
-                    RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: 2.5).frame(width: 28, height: 28)
-                    Text("\(store.tabs.count)").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
+                    RoundedRectangle(cornerRadius: 6).stroke(.white, lineWidth: 2.5).frame(width: 26, height: 26)
+                    Text("\(store.tabs.count)").font(.system(size: 13, weight: .bold)).foregroundStyle(.white)
                 }
-                .frame(maxWidth: .infinity, minHeight: 60)
+                .frame(width: 54, height: 54)
                 .contentShape(Rectangle())
             }
             menu
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 6)
-        .padding(.bottom, bottomInset)
-        .background(Theme.card.ignoresSafeArea(edges: .bottom))
-        .overlay(alignment: .top) { Rectangle().fill(Theme.stroke).frame(height: 1) }
+        .padding(.vertical, 6)
+        .background(.ultraThinMaterial, in: Capsule())
+        .background(Theme.card.opacity(0.88), in: Capsule())
+        .overlay(Capsule().stroke(Theme.stroke))
+        .shadow(color: .black.opacity(0.6), radius: 12, y: 4)
     }
 
     private func barButton(_ symbol: String, enabled: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Image(systemName: symbol).font(.system(size: 24, weight: .semibold))
-                .frame(maxWidth: .infinity, minHeight: 60)
+                .frame(width: 54, height: 54)
                 .contentShape(Rectangle())
                 .opacity(enabled ? 1 : 0.3)
         }
@@ -237,7 +240,7 @@ struct BrowserScreen: View {
             Text("Blocked \(store.blockedTotal) pop-ups and redirects")
         } label: {
             Image(systemName: "ellipsis.circle").font(.system(size: 27))
-                .frame(maxWidth: .infinity, minHeight: 60)
+                .frame(width: 54, height: 54)
                 .contentShape(Rectangle())
         }
     }
@@ -254,7 +257,7 @@ struct DownloadsButtonLabel: View {
                 Text(Fmt.speed(dm.totalSpeed)).font(.system(size: 10, weight: .bold)).foregroundStyle(Theme.blue)
             }
         }
-        .frame(maxWidth: .infinity, minHeight: 60)
+        .frame(width: 54, height: 54)
         .contentShape(Rectangle())
     }
 }
