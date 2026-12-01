@@ -240,6 +240,7 @@ struct VideosView: View {
     @EnvironmentObject var dm: DownloadManager
     @State private var entries: [VideoEntry] = []
     @State private var query = ""
+    @State private var searching = false
     @State private var share: ShareItem?
     @State private var renaming: VideoEntry?
     @State private var renameText = ""
@@ -251,13 +252,17 @@ struct VideosView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ScreenHeader(title: "Videos") {
+                GlassIconButton("magnifyingglass") { searching.toggle(); if !searching { query = "" } }
+            }
+            if searching { GlassSearchField(text: $query, prompt: "Search videos") }
             Group {
                 if entries.isEmpty {
                     VStack(spacing: 10) {
                         Image(systemName: "play.rectangle.on.rectangle").font(.system(size: 44)).foregroundStyle(Theme.secondary)
                         Text("No videos yet").font(.headline).foregroundStyle(.white)
-                        Text("Videos and music you download show up here. Tap the bolt in the browser on any page with a video.")
+                        Text("Videos and music you download show up here. Press and hold any video in the browser to save it.")
                             .font(.footnote).foregroundStyle(Theme.secondary).multilineTextAlignment(.center).padding(.horizontal, 36)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -273,18 +278,11 @@ struct VideosView: View {
                     }
                     .listStyle(.plain)
                     .scrollContentBackground(.hidden)
-                }
-            }
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Videos")
-            .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic))
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { app.showManager = false } label: { Label("Browser", systemImage: "chevron.left") }
+                    .contentMargins(.bottom, 300, for: .scrollContent)
                 }
             }
         }
+        .background(Theme.bg)
         .onAppear { reload() }
         .onChange(of: doneCount) { reload() }
         .sheet(item: $share) { item in ShareSheet(items: item.items) }

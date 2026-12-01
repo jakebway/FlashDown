@@ -70,28 +70,30 @@ struct BrowserScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !hidden {
-                AddressBar(tab: tab)
-                    .transition(.move(edge: .top).combined(with: .opacity))
-            }
             ZStack(alignment: .top) {
                 Theme.bg
                 WebContainer(webView: tab.webView)
                     .padding(.trailing, settings.fillStrip ? 0 : strip)
+                    .padding(.top, hidden ? 0 : 50)
+                // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
+                if hidden {
+                    topPill.transition(.scale(scale: 0.6, anchor: .top).combined(with: .opacity))
+                } else {
+                    AddressBar(tab: tab).transition(.scale(scale: 0.85, anchor: .top).combined(with: .opacity))
+                }
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
                         .tint(Theme.bolt)
                         .scaleEffect(x: 1, y: 0.6)
+                        .padding(.top, hidden ? 0 : 50)
                 }
                 // Floating controls, bottom right (where the thumb is on the Duo, and clear of the camera corner).
                 VStack {
                     Spacer()
                     HStack {
                         Spacer(minLength: 0)
-                        if hidden {
-                            miniPill.transition(.opacity)
-                        } else {
+                        if !hidden {
                             bottomBar.transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
@@ -134,18 +136,19 @@ struct BrowserScreen: View {
         }
     }
 
-    /// The small floating bar shown while the full bars are tucked away. Tap it (or scroll up) to bring them back.
-    private var miniPill: some View {
+    /// What's left of the address bubble while the page is scrolling: just the site, at the top centre. Tap it to bring everything back.
+    private var topPill: some View {
         Button { tab.setChrome(hidden: false) } label: {
-            HStack(spacing: 8) {
-                Image(systemName: tab.url?.scheme == "https" ? "lock.fill" : "globe").font(.system(size: 11))
-                Text(host).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                SpeedText(font: .system(size: 11, weight: .bold))
+            HStack(spacing: 5) {
+                Image(systemName: tab.url?.scheme == "https" ? "lock.fill" : "globe").font(.system(size: 9))
+                Text(host).font(.system(size: 12, weight: .semibold)).lineLimit(1)
             }
             .foregroundStyle(.white)
-            .padding(.horizontal, 14).padding(.vertical, 8)
+            .padding(.horizontal, 12).padding(.vertical, 5)
             .modifier(GlassPill())
         }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
     }
 
     private var host: String {
@@ -224,11 +227,6 @@ struct BrowserScreen: View {
                     app.noteOwnCopy()
                     app.show("Link copied")
                 } label: { Label("Copy Link", systemImage: "link") }
-                Button {
-                    if DownloadManager.shared.add(url: url) != nil {
-                        app.show("Added to FlashDown", actionTitle: "View") { app.openDownloads() }
-                    }
-                } label: { Label("Download This Link", systemImage: "bolt.fill") }
             }
             Button { tab.goHome() } label: { Label("Home", systemImage: "house") }
             Divider()
@@ -280,7 +278,7 @@ struct AddressBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             HStack(spacing: 8) {
                 Image(systemName: tab.isPrivate ? "eyeglasses" : (tab.url?.scheme == "https" ? "lock.fill" : "globe"))
                     .font(.system(size: 13)).foregroundStyle(tab.isPrivate ? Theme.bolt : Theme.secondary)
@@ -291,22 +289,22 @@ struct AddressBar: View {
                     .keyboardType(.webSearch)
                     .submitLabel(.go)
                     .foregroundStyle(.white)
+                    .multilineTextAlignment(focused ? .leading : .center)
                     .onSubmit { tab.load(text); focused = false }
                 if focused && !text.isEmpty {
                     Button { text = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.secondary) }
                 }
             }
-            .padding(.horizontal, 14).padding(.vertical, 10)
-            .background(Theme.card2, in: Capsule())
-
             Button { tab.reloadOrStop() } label: {
                 Image(systemName: tab.isLoading ? "xmark" : "arrow.clockwise")
-                    .font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
+                    .font(.system(size: 15, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
             }
+            .buttonStyle(.plain)
         }
-        .padding(.leading, 12).padding(.trailing, 12 + cameraGuard).padding(.vertical, 8)
-        .background(Theme.bg)
+        .padding(.leading, 14).padding(.trailing, 8).padding(.vertical, 5)
+        .modifier(GlassPill())
+        .padding(.leading, 12).padding(.trailing, 12 + cameraGuard).padding(.top, 5)
         .onAppear { text = display }
         .onChange(of: tab.url) { _, _ in if !focused { text = display } }
         .onChange(of: tab.id) { _, _ in text = display }

@@ -2,36 +2,90 @@ import SwiftUI
 import QuickLook
 
 struct ManagerView: View {
-    @Environment(\.cameraGuard) private var cameraGuard
     @EnvironmentObject var app: AppState
     @EnvironmentObject var downloads: DownloadManager
 
     var body: some View {
-        TabView(selection: $app.managerTab) {
-            DownloadsView()
-                .tabItem { Label("Downloads", systemImage: "bolt.fill") }
-                .badge(downloads.items.filter { $0.isActive || $0.state == .queued }.count)
-                .tag(0)
-            VideosView()
-                .tabItem { Label("Videos", systemImage: "play.rectangle.fill") }
-                .tag(3)
-            FilesView()
-                .tabItem { Label("Files", systemImage: "folder.fill") }
-                .tag(1)
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape.fill") }
-                .tag(2)
-        }
-        .tint(Theme.blue)
-        .background(Theme.bg.ignoresSafeArea())
-        .ignoresSafeArea(.container, edges: .horizontal)
-        .overlay(alignment: .top) {
-            if let toast = app.toast {
-                ToastView(toast: toast).padding(.leading, 14).padding(.trailing, 14 + cameraGuard).padding(.top, 54)
+        GeometryReader { geo in
+            let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
+            let guardW: CGFloat = wide ? 124 : 0
+            let insets = Presenter.windowInsets()
+            ZStack {
+                Theme.bg
+                Group {
+                    switch app.managerTab {
+                    case 1: FilesView()
+                    case 2: SettingsView()
+                    case 3: VideosView()
+                    default: DownloadsView()
+                    }
+                }
+                .padding(.top, insets.top)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                VStack {
+                    Spacer()
+                    HStack {
+                        Spacer(minLength: 0)
+                        navPill
+                    }
+                }
+                .padding(.trailing, 12)
+                .padding(.bottom, 14 + insets.bottom)
+
+                if let toast = app.toast {
+                    VStack {
+                        ToastView(toast: toast).padding(.leading, 14).padding(.trailing, 14 + guardW)
+                        Spacer()
+                    }
+                    .padding(.top, insets.top + 8)
                     .transition(.move(edge: .top).combined(with: .opacity))
+                }
             }
+            .environment(\.cameraGuard, guardW)
+            .environment(\.bottomInset, insets.bottom)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
         }
+        .ignoresSafeArea(.all, edges: .all)
+        .background(Theme.bg.ignoresSafeArea())
+        .tint(Theme.blue)
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: app.toast?.id)
+    }
+
+    private var active: Int { downloads.items.filter { $0.isActive || $0.state == .queued }.count }
+
+    /// The same floating Liquid Glass pill as the browser, so the whole app moves the same way.
+    private var navPill: some View {
+        VStack(spacing: 0) {
+            Button { app.showManager = false } label: {
+                Image(systemName: "globe").font(.system(size: 22, weight: .semibold)).foregroundStyle(.white)
+                    .frame(width: 54, height: 54).contentShape(Rectangle())
+            }
+            tabButton("arrow.down.circle.fill", tag: 0)
+                .overlay(alignment: .topTrailing) {
+                    if active > 0 {
+                        Text("\(active)").font(.system(size: 10, weight: .heavy)).foregroundStyle(.black)
+                            .padding(.horizontal, 5).padding(.vertical, 1)
+                            .background(Theme.blue, in: Capsule())
+                            .offset(x: -4, y: 4)
+                    }
+                }
+            tabButton("play.rectangle.fill", tag: 3)
+            tabButton("folder.fill", tag: 1)
+            tabButton("gearshape.fill", tag: 2)
+        }
+        .padding(.vertical, 6)
+        .modifier(GlassPill())
+    }
+
+    private func tabButton(_ icon: String, tag: Int) -> some View {
+        Button { app.managerTab = tag } label: {
+            Image(systemName: icon).font(.system(size: 22, weight: .semibold))
+                .foregroundStyle(app.managerTab == tag ? Theme.blue : .white)
+                .frame(width: 54, height: 54)
+                .background { if app.managerTab == tag { Circle().fill(Theme.blue.opacity(0.22)).padding(3) } }
+                .contentShape(Rectangle())
+        }
     }
 }
 
@@ -66,6 +120,7 @@ struct DownloadsView: View {
     @State private var share: ShareItem?
     @State private var filter: DownloadFilter = .all
     @State private var query = ""
+    @State private var searching = false
 
     private var shown: [DownloadItem] {
         let q = query.trimmingCharacters(in: .whitespaces).lowercased()
@@ -77,7 +132,19 @@ struct DownloadsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ScreenHeader(title: "Downloads") {
+                GlassIconButton("magnifyingglass") { searching.toggle(); if !searching { query = "" } }
+                Menu {
+                    Button { addText = ""; showAdd = true } label: { Label("Add Link…", systemImage: "link.badge.plus") }
+                    Button { app.downloadClipboard() } label: { Label("Paste & Download", systemImage: "doc.on.clipboard") }
+                    Divider()
+                    Button { dm.pauseAll() } label: { Label("Pause All", systemImage: "pause.fill") }
+                    Button { dm.resumeAll() } label: { Label("Resume All", systemImage: "play.fill") }
+                    Button { dm.clearFinished() } label: { Label("Clear Finished", systemImage: "checkmark.circle") }
+                } label: { GlassIcon(name: "plus") }
+            }
+            if searching { GlassSearchField(text: $query, prompt: "Search downloads") }
             List {
                 SpeedCard()
                     .listRowBackground(Color.clear).listRowSeparator(.hidden)
@@ -132,6 +199,7 @@ struct DownloadsView: View {
                             Button(role: .destructive) { dm.remove(item.id, deleteFile: item.state == .done) } label: {
                                 Label(item.state == .done ? "Delete" : "Cancel", systemImage: "trash")
                             }
+                            .tint(Theme.red)
                             if item.state == .done {
                                 Button { dm.remove(item.id) } label: { Label("Remove", systemImage: "xmark.circle") }.tint(.gray)
                                 Button { if let u = item.fileURL { share = ShareItem(items: [u]) } } label: { Label("Share", systemImage: "square.and.arrow.up") }.tint(Theme.blue)
@@ -141,38 +209,21 @@ struct DownloadsView: View {
             }
             .listStyle(.plain)
             .scrollContentBackground(.hidden)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .automatic))
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Downloads")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { app.showManager = false } label: { Label("Browser", systemImage: "chevron.left") }
-                }
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Button { addText = ""; showAdd = true } label: { Label("Add Link…", systemImage: "link.badge.plus") }
-                        Button { app.downloadClipboard() } label: { Label("Paste & Download", systemImage: "doc.on.clipboard") }
-                        Divider()
-                        Button { dm.pauseAll() } label: { Label("Pause All", systemImage: "pause.fill") }
-                        Button { dm.resumeAll() } label: { Label("Resume All", systemImage: "play.fill") }
-                        Button { dm.clearFinished() } label: { Label("Clear Finished", systemImage: "checkmark.circle") }
-                    } label: { Image(systemName: "plus.circle.fill").font(.title3) }
-                }
-            }
-            .alert("Add a link", isPresented: $showAdd) {
-                TextField("https://…", text: $addText)
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                Button("Download") {
-                    let t = addText.trimmingCharacters(in: .whitespacesAndNewlines)
-                    if let u = URL(string: t), dm.add(url: u) != nil { } else { app.show("That isn't a web link.") }
-                }
-                Button("Cancel", role: .cancel) {}
-            }
-            .quickLookPreview($preview)
-            .sheet(item: $share) { item in ShareSheet(items: item.items) }
+            .contentMargins(.bottom, 300, for: .scrollContent)
         }
+        .background(Theme.bg)
+        .alert("Add a link", isPresented: $showAdd) {
+            TextField("https://…", text: $addText)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            Button("Download") {
+                let t = addText.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let u = URL(string: t), dm.add(url: u) != nil { } else { app.show("That isn't a web link.") }
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+        .quickLookPreview($preview)
+        .sheet(item: $share) { item in ShareSheet(items: item.items) }
     }
 }
 
@@ -350,7 +401,28 @@ struct FolderView: View {
     @State private var newFolder = false
     @State private var folderName = ""
 
+    @Environment(\.dismiss) private var dismiss
+    private var backAction: (() -> Void)? {
+        folder == Paths.downloads ? nil : { dismiss() }
+    }
+
     var body: some View {
+        VStack(spacing: 0) {
+        ScreenHeader(title: title, onBack: backAction) {
+            Menu {
+                Button { Paths.showInFiles() } label: { Label("Open in Files App", systemImage: "folder.badge.gearshape") }
+                Button {
+                    FilePicker.present { urls in
+                        for u in urls {
+                            let dest = Paths.unique(in: folder, name: u.lastPathComponent)
+                            try? FileManager.default.copyItem(at: u, to: dest)
+                        }
+                        reload()
+                    }
+                } label: { Label("Import from Files…", systemImage: "square.and.arrow.down") }
+                Button { folderName = ""; newFolder = true } label: { Label("New Folder", systemImage: "folder.badge.plus") }
+            } label: { GlassIcon(name: "ellipsis") }
+        }
         List {
             if entries.isEmpty {
                 Text("This folder is empty.").foregroundStyle(Theme.secondary).listRowBackground(Color.clear)
@@ -365,31 +437,10 @@ struct FolderView: View {
         }
         .listStyle(.plain)
         .scrollContentBackground(.hidden)
-        .background(Theme.bg.ignoresSafeArea())
-        .navigationTitle(title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .topBarLeading) {
-                if folder == Paths.downloads {
-                    Button { app.showManager = false } label: { Label("Browser", systemImage: "chevron.left") }
-                }
-            }
-            ToolbarItem(placement: .topBarLeading) {
-                Menu {
-                    Button { Paths.showInFiles() } label: { Label("Open in Files App", systemImage: "folder.badge.gearshape") }
-                    Button {
-                        FilePicker.present { urls in
-                            for u in urls {
-                                let dest = Paths.unique(in: folder, name: u.lastPathComponent)
-                                try? FileManager.default.copyItem(at: u, to: dest)
-                            }
-                            reload()
-                        }
-                    } label: { Label("Import from Files…", systemImage: "square.and.arrow.down") }
-                    Button { folderName = ""; newFolder = true } label: { Label("New Folder", systemImage: "folder.badge.plus") }
-                } label: { Image(systemName: "ellipsis.circle") }
-            }
+        .contentMargins(.bottom, 300, for: .scrollContent)
         }
+        .background(Theme.bg.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
         .onAppear { reload() }
         .onChange(of: dm.items.filter { $0.state == .done }.count) { _, _ in reload() }
         .quickLookPreview($preview)
@@ -487,7 +538,8 @@ struct SettingsView: View {
     @State private var confirmClear = false
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 0) {
+            ScreenHeader(title: "Settings") { EmptyView() }
             Form {
                 Section {
                     Stepper(value: $settings.maxConnections, in: 4...32) {
@@ -556,13 +608,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Button { app.showManager = false } label: { Label("Browser", systemImage: "chevron.left") }
-                }
-            }
+            .contentMargins(.bottom, 300, for: .scrollContent)
             .onAppear { home = settings.homeURL }
             .onChange(of: settings.keepAlive) { _, _ in dm.settingsChanged() }
             .onChange(of: settings.keepAwake) { _, _ in dm.settingsChanged() }
