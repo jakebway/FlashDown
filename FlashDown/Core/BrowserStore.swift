@@ -175,6 +175,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     private var observers: [NSKeyValueObservation] = []
     private var lastTouch = Date.distantPast
     private var pendingMethod = "GET"
+    private var userNavAt = Date.distantPast     // when the person last chose to go somewhere
     private var nativeDownloads: [ObjectIdentifier: URL] = [:]
 
     private static let guardScript = """
@@ -294,6 +295,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
         guard let url = target else { return }
         lastTouch = Date()        // typing an address counts as a deliberate move
+        userNavAt = Date()
         chromeHidden = false
         webView.load(URLRequest(url: url))
     }
@@ -422,7 +424,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
         if navigationAction.shouldPerformDownload { decisionHandler(.download, preferences); return }
 
-        if mainFrame { pendingMethod = navigationAction.request.httpMethod ?? "GET" }
+        if mainFrame {
+            pendingMethod = navigationAction.request.httpMethod ?? "GET"
+            if navigationAction.navigationType != .other { userNavAt = Date() }   // taps, back, reload, forms
+        }
 
         // Redirect guard: a page that was not touched can't send the tab to another site.
         if mainFrame, navigationAction.navigationType == .other, scheme != "about", let current = webView.url,
@@ -488,7 +493,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     private func showError(_ error: Error, webView: WKWebView) {
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain, ns.code == NSURLErrorCancelled { return }
-        if ns.domain == "WebKitErrorDomain", ns.code == 102 { return }      // a download took over
+        // WebKit's own "this load was stopped" codes (100-104: not shown, interrupted by a download or policy,
+        // blocked by the ad blocker...). Those are our shield doing its job, never a broken page.
+        if ns.domain == "WebKitErrorDomain", (100...104).contains(ns.code) { return }
+        // Pop-up-heavy sites fire off navigations nobody asked for. If one of those fails, keep the page that is
+        // on screen; only a load the person started gets the "can't open" page.
+        if webView.url != nil, Date().timeIntervalSince(userNavAt) > 30 { return }
         let failing = (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? ""
         let text = ns.localizedDescription.replacingOccurrences(of: "<", with: "&lt;")
         let safe = failing.replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
