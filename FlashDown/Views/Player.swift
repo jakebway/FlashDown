@@ -174,7 +174,21 @@ extension AppState {
     func downloadStream(url: URL, headers: [String: String], name: String) {
         guard !url.isFileURL else { return }
         Task { @MainActor in
-            if url.absoluteString.lowercased().contains(".m3u8") {
+            // Some sites serve a stream playlist from an address that does not end in .m3u8: look at the start of the
+            // file so it is not saved as a tiny "video".
+            var isPlaylist = url.absoluteString.lowercased().contains(".m3u8")
+            if !isPlaylist {
+                var req = URLRequest(url: url)
+                req.setValue("bytes=0-2047", forHTTPHeaderField: "Range")
+                req.timeoutInterval = 8
+                headers.forEach { req.setValue($1, forHTTPHeaderField: $0) }
+                if let (data, resp) = try? await URLSession.shared.data(for: req) {
+                    let ct = ((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased()
+                    let head = String(decoding: data.prefix(16), as: UTF8.self)
+                    isPlaylist = head.contains("#EXTM3U") || ct.contains("mpegurl")
+                }
+            }
+            if isPlaylist {
                 let list = (try? await HLS.variants(url: url, headers: headers)) ?? []
                 let best = list.mostEfficient
                 _ = DownloadManager.shared.addHLS(url: best?.url ?? url, headers: headers, name: name)
