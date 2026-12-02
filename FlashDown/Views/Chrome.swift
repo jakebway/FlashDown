@@ -67,39 +67,108 @@ struct ScreenHeader<Trailing: View>: View {
 
 /// The static top of a screen. It stays left of the camera and status widget (so nothing tappable hides there), and
 /// is at least as tall as that corner, so the scrolling content below never starts underneath it.
-/// The Duo's top-right corner. With the status widget hidden (everywhere but Settings) only the camera cutout is left.
+/// The iPhone Duo's top-right corner. Only the cover screen (77.2 x 112.3 mm) has a camera cutout: 6.1 mm across, its
+/// centre 7.9 mm from the top and from the right edge. The inner screen has none. The status widget (hidden everywhere
+/// but Settings) sits in a column right under the cutout.
 enum DuoLayout {
-    static let cameraW: CGFloat = 60
+    static let cameraW: CGFloat = 72
     static let statusW: CGFloat = 124
+    static let coverWidthMM: CGFloat = 77.2
+
+    /// The cover screen is the narrow one (about 466 pt wide); the unfolded inner screen is wider than 500 pt.
+    static func onCover(width: CGFloat) -> Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && width <= 500
+    }
+
+    /// Width to keep clear along the top right. 0 when there is no camera (unfolded) and no widget.
+    static func guardWidth(size: CGSize, settings: Bool = false) -> CGFloat {
+        let wide = UIDevice.current.userInterfaceIdiom == .phone && size.width / max(size.height, 1) > 0.6
+        guard wide else { return 0 }
+        if settings { return statusW }
+        return onCover(width: size.width) ? cameraW : 0
+    }
+
+    /// Camera centre and radius in screen points, for the cover screen.
+    static func camera(screenWidth w: CGFloat) -> (center: CGPoint, radius: CGFloat) {
+        let k = w / coverWidthMM
+        return (CGPoint(x: w - 7.9 * k, y: 7.9 * k), 3.05 * k)
+    }
 }
 
-/// A rounded card with a scooped-out notch at its top-right, so it runs the full width and flows around the camera.
+/// A card with a smooth, round scoop taken out of its top-right where the Duo's camera sits, so it can run the full width.
 struct CameraNotchedRect: Shape {
-    var radius: CGFloat = 20
-    var notchWidth: CGFloat = 56
-    var notchDepth: CGFloat = 30
-    /// Distance from the card's right edge to the notch's right edge.
-    var notchInset: CGFloat = 12
+    var radius: CGFloat = 32
+    var camera: CGPoint          // camera centre in the card's own coordinates
+    var cameraRadius: CGFloat
+    var gap: CGFloat = 10
+    var fillet: CGFloat = 14
 
     func path(in rect: CGRect) -> Path {
-        let card = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
-        let notch = RoundedRectangle(cornerRadius: notchDepth / 1.6, style: .continuous).path(in: CGRect(
-            x: rect.maxX - notchInset - notchWidth, y: rect.minY - notchDepth,
-            width: notchWidth, height: notchDepth * 2))
-        return card.subtracting(notch)
+        let r = min(radius, rect.height / 2, rect.width / 2)
+        let R = cameraRadius + gap, f = fillet
+        let top = rect.minY
+        let k = (R + f) * (R + f) - (top - f - camera.y) * (top - f - camera.y)
+        var pts: [CGPoint] = []
+        func arc(_ c: CGPoint, _ rad: CGFloat, _ a0: CGFloat, _ a1: CGFloat) {
+            let n = 28
+            for i in 0...n {
+                let t = a0 + (a1 - a0) * CGFloat(i) / CGFloat(n)
+                pts.append(CGPoint(x: c.x + rad * cos(t), y: c.y + rad * sin(t)))
+            }
+        }
+        let pi = CGFloat.pi
+        pts.append(CGPoint(x: rect.minX + r, y: top))
+        if k > 0, camera.x - sqrt(k) > rect.minX + r + 4, camera.x + sqrt(k) < rect.maxX - r - 4, abs(top - camera.y) < R {
+            let dx = sqrt(k)
+            let fl = CGPoint(x: camera.x - dx, y: top - f), fr = CGPoint(x: camera.x + dx, y: top - f)
+            let aFL = atan2(camera.y - fl.y, camera.x - fl.x)
+            let aFR = atan2(camera.y - fr.y, camera.x - fr.x)
+            arc(fl, f, pi / 2, aFL)
+            let pl = CGPoint(x: fl.x + (camera.x - fl.x) * f / (R + f), y: fl.y + (camera.y - fl.y) * f / (R + f))
+            let pr = CGPoint(x: fr.x + (camera.x - fr.x) * f / (R + f), y: fr.y + (camera.y - fr.y) * f / (R + f))
+            var aL = atan2(pl.y - camera.y, pl.x - camera.x); if aL < 0 { aL += 2 * pi }
+            let aR = atan2(pr.y - camera.y, pr.x - camera.x)
+            arc(camera, R, aL, aR)
+            arc(fr, f, aFR, pi / 2)
+        }
+        pts.append(CGPoint(x: rect.maxX - r, y: top))
+        arc(CGPoint(x: rect.maxX - r, y: top + r), r, -pi / 2, 0)
+        arc(CGPoint(x: rect.maxX - r, y: rect.maxY - r), r, 0, pi / 2)
+        arc(CGPoint(x: rect.minX + r, y: rect.maxY - r), r, pi / 2, pi)
+        arc(CGPoint(x: rect.minX + r, y: top + r), r, pi, 3 * pi / 2)
+        var p = Path()
+        p.addLines(pts)
+        p.closeSubpath()
+        return p
+    }
+}
+
+private struct CameraNotchCard: ViewModifier {
+    let on: Bool
+    let fill: Color
+    let stroke: Color
+    func body(content: Content) -> some View {
+        content.background(
+            GeometryReader { proxy in
+                let g = proxy.frame(in: .global)
+                let cam = DuoLayout.camera(screenWidth: UIScreen.main.bounds.width)
+                let local = CGPoint(x: cam.center.x - g.minX, y: cam.center.y - g.minY)
+                if on {
+                    CameraNotchedRect(camera: local, cameraRadius: cam.radius).fill(fill)
+                    CameraNotchedRect(camera: local, cameraRadius: cam.radius).stroke(stroke)
+                } else {
+                    RoundedRectangle(cornerRadius: 32, style: .continuous).fill(fill)
+                    RoundedRectangle(cornerRadius: 32, style: .continuous).stroke(stroke)
+                }
+            }
+        )
     }
 }
 
 extension View {
-    /// Cuts the camera notch out of a card when the layout is the Duo's camera-only corner.
-    @ViewBuilder func cameraNotch(_ on: Bool, fill: Color, stroke: Color) -> some View {
-        if on {
-            self.background(fill, in: CameraNotchedRect())
-                .overlay(CameraNotchedRect().stroke(stroke))
-        } else {
-            self.background(fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(stroke))
-        }
+    /// Rounded card; on the Duo's cover screen it also flows around the camera.
+    func cameraNotch(_ on: Bool, fill: Color, stroke: Color) -> some View {
+        modifier(CameraNotchCard(on: on, fill: fill, stroke: stroke))
     }
 }
 
@@ -160,8 +229,7 @@ struct FullBleed<Content: View>: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
-            let guardW: CGFloat = wide ? DuoLayout.cameraW : 0
+            let guardW = DuoLayout.guardWidth(size: geo.size)
             let insets = Presenter.windowInsets()
             ZStack {
                 Theme.bg

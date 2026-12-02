@@ -7,8 +7,7 @@ struct ManagerView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
-            let guardW: CGFloat = wide ? (app.managerTab == 2 ? DuoLayout.statusW : DuoLayout.cameraW) : 0
+            let guardW = DuoLayout.guardWidth(size: geo.size, settings: app.managerTab == 2)
             let insets = Presenter.windowInsets()
             ZStack {
                 Theme.bg

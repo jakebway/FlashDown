@@ -75,7 +75,7 @@ struct BrowserScreen: View {
     private func statusClear(width: CGFloat) -> CGFloat {
         // Only the camera cutout is left in the corner now that the status widget is hidden.
         if cameraGuard > 0 { return cameraGuard + 12 }
-        return UIDevice.current.userInterfaceIdiom == .phone && width > 500 ? DuoLayout.cameraW + 12 : 12
+        return 12
     }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 

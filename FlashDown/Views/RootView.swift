@@ -36,8 +36,7 @@ struct RootView: View {
     var body: some View {
         GeometryReader { geo in
             let side = max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing)
-            let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
-            let guardW: CGFloat = wide ? DuoLayout.cameraW : 0
+            let guardW = DuoLayout.guardWidth(size: geo.size)
             let insets = Presenter.windowInsets()
             // Hiding the status bar can shrink the window's top inset; keep the largest seen for this width so the
             // layout does not jump when the bars tuck away.
