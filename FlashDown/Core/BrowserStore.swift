@@ -391,8 +391,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       document.addEventListener('play', function(ev) {
         var v = ev.target;
         if (!v || v.tagName !== 'VIDEO') return;
-        if (v.muted && v.loop) return;                       // little looping previews stay on the page
-        if (v.duration && isFinite(v.duration) && v.duration < 40) return;
+        if (v.muted && (v.loop || v.autoplay)) return;       // silent autoplay previews stay on the page
         openIn(v, 'play');
       }, true);
       window.addEventListener('message', function(ev) {
@@ -706,8 +705,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             else if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { chosen = URL(string: m.url) }
             guard let first = chosen else {
                 setMediaSuspended(false)
-                webView.evaluateJavaScript("document.querySelectorAll('video').forEach(function(v){try{v.__fdBusy=true;v.play()}catch(e){}})", completionHandler: nil)
-                AppState.shared.show("Couldn't find this video's address, so the page is playing it.")
+                // No address to hand our player (a site that streams through the page itself): play it, and still
+                // go full screen with the system player.
+                webView.evaluateJavaScript("""
+                    (function(){var done=false;document.querySelectorAll('video').forEach(function(v){try{
+                      v.__fdBusy=true;v.play();
+                      if(!done){var f=v.webkitEnterFullscreen||v.webkitEnterFullScreen;if(f){f.call(v);done=true;}}
+                    }catch(e){}})})()
+                    """, completionHandler: nil)
                 return
             }
             requestHeaders(for: first) { headers in
