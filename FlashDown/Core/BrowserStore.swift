@@ -157,7 +157,7 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any], let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
-            tab?.videoPressed(url: u)
+            tab?.videoPressed(url: u, sources: (body["sources"] as? [[String: Any]]) ?? [])
         } else {
             tab?.addMedia(url: u, contentType: (body["ct"] as? String) ?? "")
         }
@@ -267,6 +267,21 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (!e || !e.currentSrc || /^blob:/.test(e.currentSrc)) return;
         post(e.currentSrc, 'video/*');
       }
+      function qnum(t) { var m = String(t || '').match(/(2160|1440|1080|720|576|540|480|360|240)/); return m ? parseInt(m[1], 10) : 0; }
+      function sourcesOf(v) {
+        var out = [];
+        try {
+          var list = v.querySelectorAll('source');
+          for (var i = 0; i < list.length; i++) {
+            var s = list[i], u = s.src || s.getAttribute('src');
+            if (!u) continue;
+            var q = qnum(s.getAttribute('size')) || qnum(s.getAttribute('res')) || qnum(s.getAttribute('data-res')) ||
+                    qnum(s.getAttribute('label')) || qnum(s.getAttribute('title')) || qnum(u);
+            out.push({url: u, q: q});
+          }
+        } catch (e) {}
+        return out;
+      }
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {
@@ -283,7 +298,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           var v = videoAt(px, py);
           if (!v) return;
           var u = v.currentSrc || v.src || '';
-          try { window.webkit.messageHandlers.fdMedia.postMessage({url: /^https?:/i.test(u) ? u : '', ct: 'video/*', press: true}); } catch (e) {}
+          try { window.webkit.messageHandlers.fdMedia.postMessage({url: /^https?:/i.test(u) ? u : '', ct: 'video/*', press: true, sources: sourcesOf(v), h: v.videoHeight || 0}); } catch (e) {}
         }, 550);
       }, {capture: true, passive: true});
       document.addEventListener('touchmove', function(ev) {
@@ -487,8 +502,18 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     // MARK: Handing a file to the download engine
 
-    func videoPressed(url: String) {
+    func videoPressed(url: String, sources: [[String: Any]] = []) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        var url = url
+        // The page often plays a low-quality copy by default. If the same video offers several sizes, take the biggest.
+        let offered = sources.compactMap { d -> (String, Int)? in
+            guard let u = d["url"] as? String, !u.isEmpty else { return nil }
+            return (u, (d["q"] as? Int) ?? 0)
+        }
+        if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0 {
+            let current = offered.first(where: { $0.0 == url })?.1 ?? 0
+            if best.1 > current { url = best.0 }
+        }
         if !url.isEmpty { addMedia(url: url, contentType: "video/*") }
         // One clear choice: the video that was held, else the stream, else the newest file.
         var pick: MediaItem?
@@ -501,6 +526,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         } else {
             pressed = list
         }
+    }
+
+    /// Stops any video playing inside the page (it would otherwise pop back up full screen when the phone turns).
+    func pauseMedia() {
+        webView.pauseAllMediaPlayback { }
+        webView.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})", completionHandler: nil)
     }
 
     func samplePageColor() {

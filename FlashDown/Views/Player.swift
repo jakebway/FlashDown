@@ -36,6 +36,7 @@ extension AppState {
     /// Plays video and audio files in the built-in player; anything else (or a format iOS can't play) goes to `fallback`.
     func openFile(_ url: URL, fallback: @escaping (URL) -> Void) {
         guard Media.isAV(url) else { fallback(url); return }
+        BrowserStore.shared.tabs.forEach { $0.pauseMedia() }
         Task {
             var url = url
             if url.pathExtension.lowercased() == "ts" {
@@ -164,8 +165,53 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
 }
 
 @MainActor
-final class FDPlayerViewController: AVPlayerViewController {
+final class FDPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
     var session: PlayerSession?
+    var downloadAction: (() -> Void)?
+    private var button: UIButton?
+    private var fade: DispatchWorkItem?
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        guard downloadAction != nil else { return }
+        let b = UIButton(type: .system)
+        var cfg = UIButton.Configuration.filled()
+        cfg.image = UIImage(systemName: "arrow.down.circle.fill")
+        cfg.title = "Download"
+        cfg.imagePadding = 6
+        cfg.cornerStyle = .capsule
+        cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
+        cfg.baseForegroundColor = .white
+        b.configuration = cfg
+        b.addAction(UIAction { [weak self] _ in self?.downloadAction?(); self?.reveal() }, for: .touchUpInside)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(b)
+        NSLayoutConstraint.activate([
+            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 80),
+            b.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20)
+        ])
+        button = b
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
+        tap.cancelsTouchesInView = false
+        tap.delegate = self
+        view.addGestureRecognizer(tap)
+        reveal()
+    }
+
+    @objc private func tapped() { reveal() }
+    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+
+    /// Shows the Download button, then tucks it away a few seconds later, like the player's own controls.
+    private func reveal() {
+        button?.alpha = 1
+        fade?.cancel()
+        let w = DispatchWorkItem { [weak self] in UIView.animate(withDuration: 0.3) { self?.button?.alpha = 0 } }
+        fade = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
+    }
+
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard isBeingDismissed || presentingViewController == nil else { return }
@@ -177,6 +223,7 @@ final class FDPlayerViewController: AVPlayerViewController {
 extension AppState {
     func play(_ url: URL, title: String, headers: [String: String] = [:]) {
         guard let top = Presenter.top() else { return }
+        BrowserStore.shared.tabs.forEach { $0.pauseMedia() }
         let session = PlayerSession(item: PlayerItem(url: url, title: title, headers: headers))
         let vc = FDPlayerViewController()
         vc.session = session
@@ -187,24 +234,7 @@ extension AppState {
         vc.updatesNowPlayingInfoCenter = true
         vc.modalPresentationStyle = .fullScreen
         session.controller = vc
-        if !url.isFileURL, let overlay = vc.contentOverlayView {
-            let b = UIButton(type: .system)
-            var cfg = UIButton.Configuration.filled()
-            cfg.image = UIImage(systemName: "arrow.down.circle.fill")
-            cfg.title = "Download"
-            cfg.imagePadding = 6
-            cfg.cornerStyle = .capsule
-            cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.55)
-            cfg.baseForegroundColor = .white
-            b.configuration = cfg
-            b.addAction(UIAction { [weak session] _ in session?.download() }, for: .touchUpInside)
-            b.translatesAutoresizingMaskIntoConstraints = false
-            overlay.addSubview(b)
-            NSLayoutConstraint.activate([
-                b.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 8),
-                b.trailingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.trailingAnchor, constant: -16)
-            ])
-        }
+        if !url.isFileURL { vc.downloadAction = { [weak session] in session?.download() } }
         activePlayer = vc
         top.present(vc, animated: true)
     }
