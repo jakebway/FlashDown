@@ -393,6 +393,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           if (v.__fdWasMuted === undefined) v.__fdWasMuted = v.muted;
           try { v.muted = true; } catch (e) {}
           var src = v.currentSrc || v.src || '';
+          if (!/^https?:/i.test(src)) { var pn = 0, pt = setInterval(function() { var u = v.currentSrc || v.src || ''; if (/^https?:/i.test(u)) { clearInterval(pt); post(u, 'video/*'); } else if (++pn > 60) clearInterval(pt); }, 150); }
           window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: /^https?:/i.test(src) ? src : '', t: t, why: why, sources: sourcesOf(v)});
           return true;
         } catch (e) { return false; }
@@ -490,6 +491,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
               allVideos(document, []).forEach(function(m) { if (m.__fdWasMuted === undefined) m.__fdWasMuted = m.muted; try { m.muted = true; } catch (e) {} });
               if (++n > 60) clearInterval(mt);
             }, 100);
+            var ln = 0, lt = setInterval(function() {
+              var found = ''; allVideos(document, []).forEach(function(m) { var u = m.currentSrc || m.src || ''; if (/^https?:/i.test(u)) found = u; });
+              if (found) { clearInterval(lt); post(found, 'video/*'); } else if (++ln > 80) clearInterval(lt);
+            }, 150);
             window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: '', t: 0, why: 'tap-lazy', sources: []});
           } else if (allVideos(document, []).length) dbg('tap: no video under the finger');
           return;
@@ -853,7 +858,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// A page video was started or sent full screen: play it in FlashDown's own player instead.
     func openInPlayer(src: String, time: Double, sources: [[String: Any]]) {
+        // Our player is already up and still looking for the address: this request may carry it (the page often sets
+        // the video's address a moment after the tap).
+        if let s = AppState.shared.activeStream, s.isWaiting, s.sourceTab === self {
+            if !src.isEmpty || !sources.isEmpty { lateOffer = (src, sources) }
+            return
+        }
         if AppState.shared.hasActiveStream { return }
+        lateOffer = nil
         // Open our player this instant, on a spinner; the stream address is filled in as soon as it is known.
         let name = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let vc = AppState.shared.beginStream(title: name.isEmpty ? (url?.host ?? "Video") : name, start: time)
@@ -869,6 +881,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                 return (u, (d["q"] as? Int) ?? 0)
             }
             @MainActor func pick() -> URL? {
+                if let l = self.lateOffer {
+                    let ls = l.1.compactMap { d -> (String, Int)? in
+                        guard let u = d["url"] as? String, !u.isEmpty else { return nil }
+                        return (u, (d["q"] as? Int) ?? 0)
+                    }
+                    if let best = ls.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
+                    if let u = URL(string: l.0), ["http", "https"].contains(u.scheme ?? "") { return u }
+                }
                 if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
                 if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { return u }
                 // The newest stream the page asked for is the one it is playing now (older ones are earlier videos or ads).
@@ -892,7 +912,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                 // go full screen with the system player.
                 webView.evaluateJavaScript("""
                     (function(){var done=false;document.querySelectorAll('video').forEach(function(v){try{
-                      v.__fdBusy=true;v.play();
+                      v.__fdBusy=true;setTimeout(function(){v.__fdBusy=false},3000);v.play();
                       if(!done){var f=v.webkitEnterFullscreen||v.webkitEnterFullScreen;if(f){f.call(v);done=true;}}
                     }catch(e){}})})()
                     """, completionHandler: nil)
@@ -984,6 +1004,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// Stops any video playing inside the page (it would otherwise pop back up full screen when the phone turns).
     func pauseMedia() { setMediaSuspended(true) }
+    var lateOffer: (String, [[String: Any]])?
 
     /// Our player was closed: the page's own video carries on from where ours got to.
     func resumeInPage(time: Double, play: Bool) {

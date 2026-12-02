@@ -17,6 +17,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     private let player: AVPlayer
     /// True while the player is up but the stream address is still being found (it shows a spinner meanwhile).
     private var waiting = false
+    var isWaiting: Bool { waiting }
     private let spinner = UIActivityIndicatorView(style: .large)
     private let layerView = PlayerLayerView()
     private let controls = UIView()
@@ -176,10 +177,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
             UINotificationFeedbackGenerator().notificationOccurred(.success)
             dl.configuration?.image = UIImage(systemName: "checkmark.circle.fill")
             dl.configuration?.baseForegroundColor = UIColor(red: 0.66, green: 0.56, blue: 0.97, alpha: 1)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                dl.configuration?.image = UIImage(systemName: "arrow.down.circle")
-                dl.configuration?.baseForegroundColor = .white
-            }
+            // Stays blue-violet from here on: the download is under way or finished.
             self.scheduleHide()
         }, for: .touchUpInside)
         let pipButton = makeButton("pip.enter")
