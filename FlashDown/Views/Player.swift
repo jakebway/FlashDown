@@ -473,8 +473,22 @@ struct VideosView: View {
 enum DownloadOverlay {
     private static let tag = 7788
 
-    static func attach(to host: UIViewController, action: @escaping () -> Void) {
-        let view = host.view!
+    /// Finds the window that is showing a full-screen video (WebKit may use its own window) and attaches the button there.
+    static func attachTopmost(action: @escaping () -> Void) {
+        let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+            .flatMap { $0.windows }.filter { !$0.isHidden && $0.alpha > 0 }
+        let main = windows.first(where: { $0.isKeyWindow }) ?? windows.first
+        if let top = windows.max(by: { $0.windowLevel.rawValue < $1.windowLevel.rawValue }), top !== main,
+           top.windowLevel.rawValue > (main?.windowLevel.rawValue ?? 0) {
+            var vc = top.rootViewController
+            while let next = vc?.presentedViewController { vc = next }
+            attach(to: vc?.view ?? top, action: action)
+        } else if let host = Presenter.top(), !(host is FDPlayerViewController) {
+            attach(to: host.view, action: action)
+        }
+    }
+
+    static func attach(to view: UIView, action: @escaping () -> Void) {
         if view.viewWithTag(tag) != nil { return }
         let b = UIButton(type: .system)
         b.tag = tag

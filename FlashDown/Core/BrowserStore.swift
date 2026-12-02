@@ -53,6 +53,7 @@ final class BrowserStore: ObservableObject {
         }
         // Leaving the app while a page video plays: float it in Picture in Picture.
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            try? AVAudioSession.sharedInstance().setActive(true)
             Task { @MainActor in self?.current?.startPictureInPicture() }
         }
     }
@@ -162,6 +163,7 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
+        if (body["fs"] as? Bool) == true { tab?.videoWentFullscreen(); return }
         guard let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
             tab?.videoPressed(url: u, sources: (body["sources"] as? [[String: Any]]) ?? [])
@@ -311,6 +313,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
         for (var i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage(d, '*'); } catch (e) {} }
       });
+      ['webkitbeginfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange', 'webkitfullscreenchange'].forEach(function(t) {
+        document.addEventListener(t, function(ev) {
+          try {
+            var v = ev.target, m = (v && v.webkitPresentationMode) || '';
+            if (t === 'webkitbeginfullscreen' || m === 'fullscreen' || document.fullscreenElement || document.webkitFullscreenElement) {
+              window.webkit.messageHandlers.fdMedia.postMessage({fs: true});
+            }
+          } catch (e) {}
+        }, true);
+      });
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {
@@ -385,7 +397,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                 guard let self = self, inFS else { return }
                 try? await Task.sleep(nanoseconds: 400_000_000)
                 guard let host = Presenter.top(), !(host is FDPlayerViewController) else { return }
-                DownloadOverlay.attach(to: host) { [weak self] in self?.downloadCurrentVideo() }
+                DownloadOverlay.attach(to: host.view) { [weak self] in self?.downloadCurrentVideo() }
             }
         }
         webView.navigationDelegate = self
@@ -572,6 +584,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
 
+    /// The page's video just went full screen: put a Download button on whatever player appeared.
+    func videoWentFullscreen() {
+        for delay in [0.5, 1.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
+            }
+        }
+    }
+
     /// Moves the video that is playing in the page into Picture in Picture.
     func startPictureInPicture() {
         let js = """
@@ -579,7 +600,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           var vs = document.querySelectorAll('video');
           for (var i = 0; i < vs.length; i++) {
             var v = vs[i];
-            if (!v.paused && !v.ended && v.readyState > 2) {
+            if (!v.paused && !v.ended && v.readyState > 2 && (v.webkitPresentationMode || 'inline') === 'inline') {
               try {
                 if (v.webkitSetPresentationMode) { v.webkitSetPresentationMode('picture-in-picture'); return 1; }
                 if (v.requestPictureInPicture) { v.requestPictureInPicture(); return 1; }
