@@ -64,6 +64,32 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     override var prefersHomeIndicatorAutoHidden: Bool { true }
     override var prefersStatusBarHidden: Bool { true }
 
+    private var fillMode = false
+    @objc private func pinched(_ g: UIPinchGestureRecognizer) {
+        let layer = layerView.layer
+        switch g.state {
+        case .changed:
+            // Follow the fingers a little so it feels live, within a sensible range.
+            let s = max(0.85, min(g.scale, 1.5))
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.transform = CATransform3DMakeScale(s, s, 1)
+            CATransaction.commit()
+        case .ended, .cancelled:
+            let wantFill = g.scale > 1.0 ? true : (g.scale < 1.0 ? false : fillMode)
+            if wantFill != fillMode {
+                fillMode = wantFill
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+            }
+            CATransaction.begin(); CATransaction.setDisableActions(true)
+            layer.transform = CATransform3DIdentity
+            layerView.playerLayer.videoGravity = fillMode ? .resizeAspectFill : .resizeAspect
+            CATransaction.commit()
+            let fade = CATransition(); fade.type = .fade; fade.duration = 0.2
+            layer.add(fade, forKey: "gravity")
+        default: break
+        }
+    }
+
     /// The stream address was found: load it and start playing.
     func provide(url: URL, headers: [String: String]) {
         self.url = url
@@ -136,6 +162,9 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         ])
         let tap = UITapGestureRecognizer(target: self, action: #selector(toggleControls))
         view.addGestureRecognizer(tap)
+        // Pinch like Apple's player: spread to fill the screen, pinch back to fit the whole picture.
+        let pinch = UIPinchGestureRecognizer(target: self, action: #selector(pinched(_:)))
+        view.addGestureRecognizer(pinch)
 
         // Top row: close, Download, Picture in Picture, speed.
         let close = makeButton("xmark")
