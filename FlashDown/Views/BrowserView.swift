@@ -73,8 +73,8 @@ struct BrowserScreen: View {
     /// Space to leave at the right of the address bar for the Duo's clock/status widget. The unfolded screen is wide
     /// even when held upright, so go by width as well as by orientation.
     private func statusClear(width: CGFloat) -> CGFloat {
-        if cameraGuard > 0 { return 112 }
-        return UIDevice.current.userInterfaceIdiom == .phone && width > 500 ? 112 : 12
+        if cameraGuard > 0 { return 158 }
+        return UIDevice.current.userInterfaceIdiom == .phone && width > 500 ? 158 : 12
     }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
