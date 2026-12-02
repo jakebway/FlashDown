@@ -7,7 +7,7 @@ struct WebContainer: UIViewRepresentable {
 
     func makeUIView(context: Context) -> UIView {
         let v = UIView()
-        v.backgroundColor = .black
+        v.backgroundColor = .clear
         attach(v)
         return v
     }
@@ -75,7 +75,7 @@ struct BrowserScreen: View {
     var body: some View {
         VStack(spacing: 0) {
             ZStack(alignment: .top) {
-                Theme.bg
+                Color(uiColor: tab.pageColor).animation(.easeOut(duration: 0.25), value: tab.pageColor)
                 WebContainer(webView: tab.webView)
                     .padding(.trailing, settings.fillStrip ? 0 : strip)
                     .padding(.top, hidden ? 0 : band)
@@ -95,7 +95,7 @@ struct BrowserScreen: View {
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
-                        .tint(Theme.bolt)
+                        .tint(Theme.blue)
                         .scaleEffect(x: 1, y: 0.6)
                         .padding(.top, hidden ? 0 : band)
                 }

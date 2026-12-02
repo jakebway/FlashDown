@@ -189,6 +189,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var desktopMode = false
     @Published var findFound = true
     @Published var media: [MediaItem] = []
+    /// The colour at the top of the page, so the area around the address bubble and the pull-to-refresh gap blend into it.
+    @Published var pageColor: UIColor = .black
     /// Set when a video is held down; the browser screen offers to download or play these.
     @Published var pressed: [MediaItem]?
     /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
@@ -482,6 +484,27 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
 
+    func samplePageColor() {
+        let js = #"""
+        (function(){
+          function bg(el){ while(el){ var c=getComputedStyle(el).backgroundColor; var m=c.match(/rgba?\(([^)]+)\)/);
+            if(m){ var p=m[1].split(',').map(parseFloat); if(p.length<4||p[3]>0.05) return [p[0],p[1],p[2]]; } el=el.parentElement; } return null; }
+          var el=document.elementFromPoint(Math.max(1,innerWidth/2),2)||document.body;
+          var c=bg(el)||bg(document.body)||bg(document.documentElement);
+          return c?c.join(','):'';
+        })()
+        """#
+        webView.evaluateJavaScript(js) { [weak self] result, _ in
+            guard let self = self, let s = result as? String, !s.isEmpty else { return }
+            let p = s.split(separator: ",").compactMap { Double($0) }
+            guard p.count == 3 else { return }
+            let color = UIColor(red: p[0] / 255, green: p[1] / 255, blue: p[2] / 255, alpha: 1)
+            self.pageColor = color
+            self.webView.scrollView.backgroundColor = color
+            self.webView.underPageBackgroundColor = color
+        }
+    }
+
     func addMedia(url: String, contentType: String) {
         guard !media.contains(where: { $0.url == url }), media.count < 80 else { return }
         let path = (url.lowercased().split(separator: "?").first.map(String.init) ?? url.lowercased())
@@ -610,6 +633,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         webView.scrollView.refreshControl?.endRefreshing()
+        samplePageColor()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.samplePageColor() }
         if let url = webView.url, !isPrivate, url.scheme?.hasPrefix("http") == true {
             store?.recordVisit(title: webView.title ?? "", url: url)
         }
