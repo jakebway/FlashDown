@@ -415,7 +415,7 @@ struct SuggestionsPanel: View {
         }
         .frame(maxHeight: 420)
         .fixedSize(horizontal: false, vertical: true)
-        .modifier(GlassCard())
+        .modifier(GlassCard(dim: 0.6))
         .task(id: store.addressText) {
             try? await Task.sleep(nanoseconds: 120_000_000)
             if Task.isCancelled { return }
@@ -436,13 +436,20 @@ struct SuggestionsPanel: View {
 
 /// A rounded Liquid Glass card for floating panels.
 struct GlassCard: ViewModifier {
+    /// 0 is clear glass; higher darkens it so text stays readable over any page (Safari's suggestions use a thick, dark material).
+    var dim: Double = 0
     func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
         if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            content
+                .environment(\.colorScheme, .dark)
+                .glassEffect(dim > 0 ? .regular.tint(Color.black.opacity(dim)) : .regular, in: shape)
         } else {
             content
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.stroke))
+                .environment(\.colorScheme, .dark)
+                .background(Color.black.opacity(dim), in: shape)
+                .background(.thickMaterial, in: shape)
+                .overlay(shape.stroke(Theme.stroke))
         }
     }
 }
