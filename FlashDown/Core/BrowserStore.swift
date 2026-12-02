@@ -367,7 +367,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         try {
           if (window.__fdNoFS || !v || v.__fdBusy) return false;
           var r = v.getBoundingClientRect();
-          if (r.width < 160 || r.height < 90) return false;
+          if (r.width < 120 || r.height < 68) return false;
           v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
           var t = v.currentTime || 0;
           try { v.pause(); } catch (e) {}
@@ -391,7 +391,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       document.addEventListener('play', function(ev) {
         var v = ev.target;
         if (!v || v.tagName !== 'VIDEO') return;
-        if (v.muted && (v.loop || v.autoplay)) return;       // silent autoplay previews stay on the page
+        if (v.muted && v.loop) return;                       // silent looping backgrounds stay on the page
         openIn(v, 'play');
       }, true);
       window.addEventListener('message', function(ev) {
