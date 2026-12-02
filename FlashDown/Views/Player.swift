@@ -504,6 +504,7 @@ enum DownloadOverlay {
     }
 
     /// Keeps the button sitting in the player's own top control row, and fading in and out with those controls.
+    @MainActor
     final class Sync {
         weak var button: UIButton?
         weak var host: UIView?
@@ -512,7 +513,7 @@ enum DownloadOverlay {
 
         func start() {
             tick()
-            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
         }
 
         private func effectiveAlpha(_ v: UIView, upTo host: UIView) -> CGFloat {
