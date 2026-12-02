@@ -186,6 +186,15 @@ extension AppState {
         }
     }
 
+    /// Opens the player at once, on a spinner, while the stream address is still being found.
+    func beginStream(title: String, start: Double) -> StreamPlayerViewController? {
+        guard let top = Presenter.top(), !hasActiveStream else { return nil }
+        let vc = StreamPlayerViewController(url: nil, headers: [:], title: title, start: start)
+        activeStream = vc
+        top.present(vc, animated: false)
+        return vc
+    }
+
     func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {
         guard let top = Presenter.top() else { return }
         if hasActiveStream { return }

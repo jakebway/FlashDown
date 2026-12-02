@@ -759,6 +759,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// A page video was started or sent full screen: play it in FlashDown's own player instead.
     func openInPlayer(src: String, time: Double, sources: [[String: Any]]) {
         if AppState.shared.hasActiveStream { return }
+        // Open our player this instant, on a spinner; the stream address is filled in as soon as it is known.
+        let name = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let vc = AppState.shared.beginStream(title: name.isEmpty ? (url?.host ?? "Video") : name, start: time)
         // Failsafe: if our player never comes up, the page must not stay frozen.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 12_000_000_000)
@@ -780,13 +783,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             var chosen = pick()          // usually known already: open at once, no waiting
             VideoLog.shared.add("app: open requested, src=\(src.isEmpty ? "none" : String(src.prefix(60))) offered=\(offered.count) sniffed=\(media.count) (\(media.suffix(3).map { "\($0.kind.rawValue):\(String($0.url.suffix(40)))" }.joined(separator: ", ")))")
             var waited = 0
-            while chosen == nil && waited < 12 {
+            while chosen == nil && waited < 22 {
                 try? await Task.sleep(nanoseconds: 350_000_000)
                 chosen = pick()
                 waited += 1
             }
             VideoLog.shared.add(chosen == nil ? "app: no stream address found" : "app: playing \(String(chosen!.absoluteString.suffix(70)))")
             guard let first = chosen else {
+                vc?.abortWaiting()
                 setMediaSuspended(false)
                 // No address to hand our player (a site that streams through the page itself): play it, and still
                 // go full screen with the system player.
@@ -808,8 +812,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                         let list = (try? await HLS.variants(url: iu, headers: headers)) ?? []
                         if !list.isEmpty { target = iu; break }
                     }
-                    let name = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
-                    AppState.shared.play(target, title: name.isEmpty ? (target.host ?? "Video") : name, headers: headers, start: time)
+                    self.pauseMedia()          // the page's own copy stops now that ours is about to play
+                    if let vc = vc, vc.isAlive { vc.provide(url: target, headers: headers) }
+                    else { AppState.shared.play(target, title: name.isEmpty ? (target.host ?? "Video") : name, headers: headers, start: time) }
                 }
             }
         }

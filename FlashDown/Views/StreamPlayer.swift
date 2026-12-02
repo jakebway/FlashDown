@@ -10,11 +10,14 @@ private final class PlayerLayerView: UIView {
 
 @MainActor
 final class StreamPlayerViewController: UIViewController, AVPictureInPictureControllerDelegate {
-    let url: URL
-    let headers: [String: String]
+    private(set) var url: URL
+    private(set) var headers: [String: String]
     let titleText: String
-    private let startTime: Double
+    private var startTime: Double
     private let player: AVPlayer
+    /// True while the player is up but the stream address is still being found (it shows a spinner meanwhile).
+    private var waiting = false
+    private let spinner = UIActivityIndicatorView(style: .large)
     private let layerView = PlayerLayerView()
     private let controls = UIView()
     private var pip: AVPictureInPictureController?
@@ -35,15 +38,23 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     private var manualPiP = false
     private var observers: [NSObjectProtocol] = []
 
-    init(url: URL, headers: [String: String], title: String, start: Double) {
-        self.url = url
+    /// With no `url` the player opens straight away on a spinner; hand it the address later with `provide`.
+    init(url: URL?, headers: [String: String], title: String, start: Double) {
         self.headers = headers
         self.titleText = title
-        let saved = url.isFileURL ? Media.position(url) : 0
-        self.startTime = start > 0 ? start : (saved > 5 ? saved - 2 : 0)
-        let asset = url.isFileURL ? AVURLAsset(url: url)
-            : AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        if let url = url {
+            self.url = url
+            let saved = url.isFileURL ? Media.position(url) : 0
+            self.startTime = start > 0 ? start : (saved > 5 ? saved - 2 : 0)
+            let asset = url.isFileURL ? AVURLAsset(url: url)
+                : AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+            player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        } else {
+            self.url = URL(string: "about:blank")!
+            self.startTime = start
+            player = AVPlayer()
+            waiting = true
+        }
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -51,6 +62,41 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
     override var prefersHomeIndicatorAutoHidden: Bool { true }
+    override var prefersStatusBarHidden: Bool { true }
+
+    /// The stream address was found: load it and start playing.
+    func provide(url: URL, headers: [String: String]) {
+        self.url = url
+        self.headers = headers
+        let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
+        observeItem()
+        waiting = false
+        started = true
+        spinner.stopAnimating()
+        if startTime > 1 { player.seek(to: CMTime(seconds: startTime, preferredTimescale: 600)) }
+        player.play()
+        scheduleHide()
+    }
+
+    /// No address turned up: leave quietly so the page can carry on.
+    func abortWaiting() {
+        guard waiting else { return }
+        teardown()
+        dismiss(animated: false)
+    }
+
+    private func observeItem() {
+        statusObserver = player.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
+            let failed = item.status == .failed
+            let message = item.error?.localizedDescription
+            Task { @MainActor in
+                guard let self = self, failed else { return }
+                AppState.shared.show(message ?? "iOS can't play this video.")
+                self.closeTapped()
+            }
+        }
+    }
 
     // MARK: building
 
@@ -208,15 +254,13 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
             pipButton.isHidden = true
         }
 
-        statusObserver = player.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
-            let failed = item.status == .failed
-            let message = item.error?.localizedDescription
-            Task { @MainActor in
-                guard let self = self, failed else { return }
-                AppState.shared.show(message ?? "iOS can't play this video.")
-                self.closeTapped()
-            }
-        }
+        observeItem()
+        spinner.color = .white
+        spinner.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(spinner)
+        NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                                     spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
+        if waiting { spinner.startAnimating() }
         rateObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             let playing = p.timeControlStatus != .paused
             Task { @MainActor in
@@ -247,7 +291,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !started {
+        if !started && !waiting {
             started = true
             if startTime > 1 { player.seek(to: CMTime(seconds: startTime, preferredTimescale: 600)) }
             player.play()
