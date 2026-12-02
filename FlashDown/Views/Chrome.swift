@@ -58,7 +58,9 @@ struct ScreenHeader<Trailing: View>: View {
             trailing()
         }
         .padding(.leading, 14)
-        .padding(.trailing, 12)
+        // Only the camera cutout is in the corner: the title row steps around it, everything below it uses the full width.
+        // (With the status widget showing, TopZone already keeps the whole block clear.)
+        .padding(.trailing, 12 + (cameraGuard > 0 && cameraGuard <= DuoLayout.cameraW ? cameraGuard : 0))
         .padding(.vertical, 6)
     }
 }
@@ -79,7 +81,7 @@ struct TopZone<Content: View>: View {
 
     var body: some View {
         VStack(spacing: 0) { content() }
-            .padding(.trailing, cameraGuard)
+            .padding(.trailing, cameraGuard > DuoLayout.cameraW ? cameraGuard : 0)
             .frame(maxWidth: .infinity, minHeight: cameraGuard > DuoLayout.cameraW ? max(0, 172 - Presenter.windowInsets().top) : (cameraGuard > 0 ? max(0, 96 - Presenter.windowInsets().top) : 0), alignment: .top)
     }
 }

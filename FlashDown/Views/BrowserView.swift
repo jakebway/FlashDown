@@ -484,7 +484,6 @@ private struct TabsContent: View {
         ZStack(alignment: .bottomTrailing) {
             VStack(spacing: 0) {
                 ScreenHeader(title: store.tabs.count == 1 ? "1 Tab" : "\(store.tabs.count) Tabs", onBack: dismiss) { EmptyView() }
-                    .padding(.trailing, cameraGuard)
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: 14) {
                         ForEach(store.tabs) { tab in
