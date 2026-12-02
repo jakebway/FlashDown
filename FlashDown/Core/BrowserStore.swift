@@ -394,6 +394,26 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (v.muted && v.loop) return;                       // silent looping backgrounds stay on the page
         openIn(v, 'play');
       }, true);
+      // Pressing play: a tap on a video (or on a play button laid over it) that is not playing yet means the person wants
+      // to watch it. Let the page start it so its stream address shows up, then hand it to our player.
+      function videoAt(x, y) {
+        var found = null;
+        allVideos(document, []).forEach(function(v) {
+          try { var r = v.getBoundingClientRect(); if (r.width >= 120 && r.height >= 68 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) found = v; } catch (e) {}
+        });
+        return found;
+      }
+      document.addEventListener('pointerup', function(ev) {
+        if (window.__fdNoFS) return;
+        var v = videoAt(ev.clientX, ev.clientY);
+        if (!v || !v.paused || (v.muted && v.loop)) return;
+        var tries = 0;
+        var t = setInterval(function() {
+          tries++;
+          if (!v.paused && v.readyState >= 2) { clearInterval(t); v.__fdSeen = true; openIn(v, 'tap'); }
+          else if (tries > 24) clearInterval(t);
+        }, 250);
+      }, true);
       // Safety net for players whose play event never reaches the page (video inside a shadow root, players that start
       // before the page is listening): any video that is actually playing gets handed to our player too.
       function allVideos(root, out) {
@@ -413,7 +433,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           v.__fdSeen = true;
           openIn(v, 'poll');
         });
-      }, 700);
+      }, 400);
       window.addEventListener('message', function(ev) {
         var d = ev.data;
         if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
@@ -714,15 +734,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if AppState.shared.activeStream != nil { return }
         pauseMedia()
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 700_000_000)      // let the page's stream request show up
-            var chosen: URL?
             let offered = sources.compactMap { d -> (String, Int)? in
                 guard let u = d["url"] as? String, !u.isEmpty else { return nil }
                 return (u, (d["q"] as? Int) ?? 0)
             }
-            if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { chosen = u }
-            else if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { chosen = u }
-            else if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { chosen = URL(string: m.url) }
+            func pick() -> URL? {
+                if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
+                if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { return u }
+                if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { return URL(string: m.url) }
+                return nil
+            }
+            // Give the page's stream request a moment to show up, and keep looking for a few seconds if it has not yet.
+            try? await Task.sleep(nanoseconds: 700_000_000)
+            var chosen = pick()
+            var waited = 0
+            while chosen == nil && waited < 8 {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                chosen = pick()
+                waited += 1
+            }
             guard let first = chosen else {
                 setMediaSuspended(false)
                 // No address to hand our player (a site that streams through the page itself): play it, and still
