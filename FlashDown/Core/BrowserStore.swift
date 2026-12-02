@@ -21,6 +21,10 @@ final class BrowserStore: ObservableObject {
 
     @Published var tabs: [BrowserTab] = []
     @Published var currentID: UUID?
+    /// What the address bar holds while it is being edited, so suggestions can follow along.
+    @Published var addressText = ""
+    @Published var addressFocused = false
+    @Published var searches: [String] = UserDefaults.standard.stringArray(forKey: "fd.searches") ?? []
     @Published var ready = false
     @Published var blockedTotal: Int { didSet { UserDefaults.standard.set(blockedTotal, forKey: "fd.blocked") } }
     @Published var bookmarks: [Bookmark] {
@@ -117,7 +121,43 @@ final class BrowserStore: ObservableObject {
         if history.count > 300 { history.removeLast(history.count - 300) }
     }
 
-    func clearHistory() { history = [] }
+    func clearHistory() { history = []; searches = []; UserDefaults.standard.removeObject(forKey: "fd.searches") }
+
+    func recordSearch(_ q: String) {
+        var list = searches.filter { $0.caseInsensitiveCompare(q) != .orderedSame }
+        list.insert(q, at: 0)
+        searches = Array(list.prefix(100))
+        UserDefaults.standard.set(searches, forKey: "fd.searches")
+    }
+
+    struct Suggestion: Identifiable {
+        enum Kind { case typed, search, history, bookmark }
+        let id = UUID()
+        let kind: Kind
+        let title: String
+        let detail: String
+        let go: String
+    }
+
+    /// Matches for what is being typed: the typed text itself, past searches, bookmarks and visited pages.
+    func suggestions(for text: String) -> [Suggestion] {
+        let t = text.trimmingCharacters(in: .whitespaces).lowercased()
+        if t.isEmpty { return searches.prefix(6).map { Suggestion(kind: .search, title: $0, detail: "", go: $0) } }
+        var out = [Suggestion(kind: .typed, title: text.trimmingCharacters(in: .whitespaces), detail: "Search or go", go: text)]
+        let past = searches.filter { $0.lowercased().contains(t) && $0.lowercased() != t }
+            .sorted { ($0.lowercased().hasPrefix(t) ? 0 : 1) < ($1.lowercased().hasPrefix(t) ? 0 : 1) }
+        out += past.prefix(4).map { Suggestion(kind: .search, title: $0, detail: "", go: $0) }
+        out += bookmarks.filter { $0.title.lowercased().contains(t) || $0.url.lowercased().contains(t) }.prefix(2)
+            .map { Suggestion(kind: .bookmark, title: $0.title, detail: $0.url, go: $0.url) }
+        var seen = Set(out.map { $0.go })
+        for h in history where h.title.lowercased().contains(t) || h.url.lowercased().contains(t) {
+            if seen.contains(h.url) { continue }
+            seen.insert(h.url)
+            out.append(Suggestion(kind: .history, title: h.title, detail: h.url, go: h.url))
+            if out.count >= 10 { break }
+        }
+        return out
+    }
 
     /// Wipes cookies, caches and site data.
     func clearBrowsingData() {
@@ -521,6 +561,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if target == nil {
             let q = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
             target = URL(string: AppSettings.shared.engine.prefix + q)
+            if !isPrivate { store?.recordSearch(text) }
         }
         guard let url = target else { return }
         lastTouch = Date()        // typing an address counts as a deliberate move

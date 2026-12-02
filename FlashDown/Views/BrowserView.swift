@@ -94,6 +94,13 @@ struct BrowserScreen: View {
                     .padding(.top, hidden ? max(4, (topInset - 24) / 2) : max(5, (topInset - 40) / 2))
                 }
                 .frame(height: band)
+                if store.addressFocused {
+                    SuggestionsPanel(tab: tab)
+                        .padding(.top, band + 4)
+                        .padding(.leading, 12)
+                        .padding(.trailing, cameraGuard > 0 ? 100 : 12)
+                        .transition(.opacity)
+                }
                 if tab.isLoading {
                     ProgressView(value: tab.progress)
                         .progressViewStyle(.linear)
@@ -227,14 +234,15 @@ struct BrowserScreen: View {
                 } label: { Label("Copy Link", systemImage: "link") }
             }
             Button { tab.goHome() } label: { Label("Home", systemImage: "house") }
-            Button { app.managerTab = 2; app.showManager = true } label: { Label("Settings", systemImage: "gearshape") }
             Divider()
             Text("Blocked \(store.blockedTotal) pop-ups and redirects")
+            Button { app.managerTab = 2; app.showManager = true } label: { Label("Settings", systemImage: "gearshape") }
         } label: {
             Image(systemName: "ellipsis.circle").font(.system(size: 27))
                 .frame(width: 54, height: 54)
                 .contentShape(Rectangle())
         }
+        .menuOrder(.fixed)
     }
 }
 
@@ -350,7 +358,10 @@ struct AddressBar: View {
         .onAppear { text = display }
         .onChange(of: tab.url) { _, _ in if !focused { text = display } }
         .onChange(of: tab.id) { _, _ in text = display }
+        .onChange(of: text) { _, now in if focused { store.addressText = now } }
         .onChange(of: focused) { _, now in
+            store.addressFocused = now && !compact
+            if now { store.addressText = tab.url?.absoluteString ?? "" }
             if now {
                 text = tab.url?.absoluteString ?? ""
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
@@ -359,6 +370,67 @@ struct AddressBar: View {
             } else {
                 text = display
             }
+        }
+    }
+}
+
+// MARK: - Address suggestions
+
+struct SuggestionsPanel: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var store: BrowserStore
+
+    var body: some View {
+        let list = store.suggestions(for: store.addressText)
+        ScrollView {
+            VStack(spacing: 0) {
+                ForEach(list) { s in
+                    Button {
+                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                        tab.load(s.go)
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: icon(s.kind)).foregroundStyle(Theme.blue).frame(width: 22)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(s.title).foregroundStyle(.white).lineLimit(1)
+                                if !s.detail.isEmpty {
+                                    Text(s.detail).font(.caption).foregroundStyle(Theme.secondary).lineLimit(1)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    if s.id != list.last?.id { Divider().overlay(Theme.stroke).padding(.leading, 48) }
+                }
+            }
+        }
+        .frame(maxHeight: 420)
+        .fixedSize(horizontal: false, vertical: true)
+        .modifier(GlassCard())
+    }
+
+    private func icon(_ k: BrowserStore.Suggestion.Kind) -> String {
+        switch k {
+        case .typed: return "magnifyingglass"
+        case .search: return "clock.arrow.circlepath"
+        case .history: return "clock"
+        case .bookmark: return "star"
+        }
+    }
+}
+
+/// A rounded Liquid Glass card for floating panels.
+struct GlassCard: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else {
+            content
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).stroke(Theme.stroke))
         }
     }
 }
