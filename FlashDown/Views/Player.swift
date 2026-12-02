@@ -36,7 +36,7 @@ extension AppState {
     /// Plays video and audio files in the built-in player; anything else (or a format iOS can't play) goes to `fallback`.
     func openFile(_ url: URL, fallback: @escaping (URL) -> Void) {
         guard Media.isAV(url) else { fallback(url); return }
-        BrowserStore.shared.tabs.forEach { $0.pauseMedia() }
+        BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }
         Task {
             var url = url
             if url.pathExtension.lowercased() == "ts" {
@@ -198,15 +198,6 @@ extension AppState {
                 show("Downloading with FlashDown", actionTitle: "View") { self.openDownloads() }
             }
         }
-    }
-
-    /// Opens the player at once, on a spinner, while the stream address is still being found.
-    func beginStream(title: String, start: Double) -> StreamPlayerViewController? {
-        guard let top = Presenter.top(), !hasActiveStream else { return nil }
-        let vc = StreamPlayerViewController(url: nil, headers: [:], title: title, start: start)
-        activeStream = vc
-        top.present(vc, animated: false)
-        return vc
     }
 
     func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {

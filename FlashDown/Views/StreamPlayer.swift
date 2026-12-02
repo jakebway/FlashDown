@@ -10,15 +10,11 @@ private final class PlayerLayerView: UIView {
 
 @MainActor
 final class StreamPlayerViewController: UIViewController, AVPictureInPictureControllerDelegate {
-    private(set) var url: URL
-    private(set) var headers: [String: String]
+    let url: URL
+    let headers: [String: String]
     let titleText: String
-    private var startTime: Double
+    private let startTime: Double
     private let player: AVPlayer
-    /// True while the player is up but the stream address is still being found (it shows a spinner meanwhile).
-    private var waiting = false
-    var isWaiting: Bool { waiting }
-    private let spinner = UIActivityIndicatorView(style: .large)
     private let layerView = PlayerLayerView()
     private let controls = UIView()
     private var pip: AVPictureInPictureController?
@@ -39,23 +35,15 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     private var manualPiP = false
     private var observers: [NSObjectProtocol] = []
 
-    /// With no `url` the player opens straight away on a spinner; hand it the address later with `provide`.
-    init(url: URL?, headers: [String: String], title: String, start: Double) {
+    init(url: URL, headers: [String: String], title: String, start: Double) {
+        self.url = url
         self.headers = headers
         self.titleText = title
-        if let url = url {
-            self.url = url
-            let saved = url.isFileURL ? Media.position(url) : 0
-            self.startTime = start > 0 ? start : (saved > 5 ? saved - 2 : 0)
-            let asset = url.isFileURL ? AVURLAsset(url: url)
-                : AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
-            player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
-        } else {
-            self.url = URL(string: "about:blank")!
-            self.startTime = start
-            player = AVPlayer()
-            waiting = true
-        }
+        let saved = url.isFileURL ? Media.position(url) : 0
+        startTime = start > 0 ? start : (saved > 5 ? saved - 2 : 0)
+        let asset = url.isFileURL ? AVURLAsset(url: url)
+            : AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
     }
@@ -88,40 +76,6 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
             let fade = CATransition(); fade.type = .fade; fade.duration = 0.2
             layer.add(fade, forKey: "gravity")
         default: break
-        }
-    }
-
-    /// The stream address was found: load it and start playing.
-    func provide(url: URL, headers: [String: String]) {
-        self.url = url
-        self.headers = headers
-        let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
-        player.replaceCurrentItem(with: AVPlayerItem(asset: asset))
-        observeItem()
-        waiting = false
-        started = true
-        spinner.stopAnimating()
-        if startTime > 1 { player.seek(to: CMTime(seconds: startTime, preferredTimescale: 600)) }
-        player.play()
-        scheduleHide()
-    }
-
-    /// No address turned up: leave quietly so the page can carry on.
-    func abortWaiting() {
-        guard waiting else { return }
-        teardown()
-        dismiss(animated: false)
-    }
-
-    private func observeItem() {
-        statusObserver = player.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
-            let failed = item.status == .failed
-            let message = item.error?.localizedDescription
-            Task { @MainActor in
-                guard let self = self, failed else { return }
-                AppState.shared.show(message ?? "iOS can't play this video.")
-                self.closeTapped()
-            }
         }
     }
 
@@ -281,13 +235,15 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
             pipButton.isHidden = true
         }
 
-        observeItem()
-        spinner.color = .white
-        spinner.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(spinner)
-        NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-                                     spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
-        
+        statusObserver = player.currentItem?.observe(\.status, options: [.new]) { [weak self] item, _ in
+            let failed = item.status == .failed
+            let message = item.error?.localizedDescription
+            Task { @MainActor in
+                guard let self = self, failed else { return }
+                AppState.shared.show(message ?? "iOS can't play this video.")
+                self.closeTapped()
+            }
+        }
         rateObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             let playing = p.timeControlStatus != .paused
             Task { @MainActor in
@@ -318,7 +274,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        if !started && !waiting {
+        if !started {
             started = true
             if startTime > 1 { player.seek(to: CMTime(seconds: startTime, preferredTimescale: 600)) }
             player.play()
@@ -379,14 +335,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: w)
     }
 
-    /// The page tab this video came from, so it can carry on there after this player closes.
-    weak var sourceTab: BrowserTab?
-
     private func closeTapped() {
-        let t = player.currentTime().seconds
-        let was = player.timeControlStatus != .paused
-        let tab = sourceTab
-        defer { if !waiting { tab?.resumeInPage(time: t, play: was) } }
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
         teardown()
         dismiss(animated: true)

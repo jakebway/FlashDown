@@ -521,7 +521,6 @@ struct FolderView: View {
 // MARK: - Settings
 
 struct SettingsView: View {
-    @ObservedObject private var log = VideoLog.shared
     @EnvironmentObject var app: AppState
     @EnvironmentObject var settings: AppSettings
     @EnvironmentObject var store: BrowserStore
@@ -580,18 +579,6 @@ struct SettingsView: View {
                     Text("Even simpler: long-press any download link in Safari, tap Copy Link, then open FlashDown. A banner offers to download it right away.")
                         .font(.footnote).foregroundStyle(Theme.secondary)
                 } header: { Text("Send downloads from Safari") }
-                .listRowBackground(Theme.card)
-
-                Section {
-                    if log.lines.isEmpty {
-                        Text("Nothing yet. Play a video in the browser, then come back here.").font(.footnote).foregroundStyle(Theme.secondary)
-                    } else {
-                        Text(log.lines.suffix(24).joined(separator: "\n"))
-                            .font(.system(size: 10, design: .monospaced)).foregroundStyle(Theme.secondary).textSelection(.enabled)
-                        Button("Copy log") { UIPasteboard.general.string = log.lines.joined(separator: "\n") }
-                        Button("Clear", role: .destructive) { log.lines = [] }
-                    }
-                } header: { Text("Video diagnostics") } footer: { Text("What FlashDown saw when you pressed play. Send a screenshot of this if a video doesn't open the player.") }
                 .listRowBackground(Theme.card)
 
                 Section {

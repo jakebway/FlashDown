@@ -225,13 +225,10 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
-        if let l = body["log"] as? String { VideoLog.shared.add(l); return }
-        if (body["open"] as? Bool) == true {
-            tab?.openInPlayer(src: (body["src"] as? String) ?? "", time: (body["t"] as? Double) ?? 0,
-                              sources: (body["sources"] as? [[String: Any]]) ?? [])
+        if let fs = body["fs"] as? Bool {
+            if fs { tab?.videoWentFullscreen() } else { DownloadOverlay.removeAll() }
             return
         }
-        if let fs = body["fs"] as? Bool { if fs { tab?.videoWentFullscreen(time: (body["t"] as? Double) ?? 0) } else { DownloadOverlay.removeAll() }; return }
         guard let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
             tab?.videoPressed(url: u, sources: (body["sources"] as? [[String: Any]]) ?? [])
@@ -364,78 +361,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         } catch (e) {}
         return out;
       }
-      // Every page video plays in FlashDown's own player: pressing play, or any full-screen request, opens it there.
-      window.__fdNoFS = false;
-      // Automatic hand-over of playing videos to our player is off: pages play their own videos. (Flip to true to bring it back.)
-      window.__fdAuto = false;
-      // Our player opens only when the person presses play: a tap just before the video starts. A video that carries on
-      // playing in the page (after our player is closed) never reopens it.
-      window.__fdTapAt = 0; window.__fdResumeUntil = 0;
-      ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function(t) { document.addEventListener(t, function() { window.__fdTapAt = Date.now(); }, true); });
-      function recentTap(ms) { return Date.now() - window.__fdTapAt < ms && Date.now() > window.__fdResumeUntil; }
-      function dbg(s) { try { window.webkit.messageHandlers.fdMedia.postMessage({log: location.host + ' · ' + s}); } catch (e) {} }
-      function desc(v) {
-        try {
-          var r = v.getBoundingClientRect(), cs = v.currentSrc || v.src || '';
-          return 'src=' + (cs ? (/^blob:/.test(cs) ? 'blob' : cs.slice(0, 70)) : 'none') + ' size=' + Math.round(r.width) + 'x' + Math.round(r.height) +
-                 ' muted=' + v.muted + ' loop=' + v.loop + ' dur=' + Math.round(v.duration || 0) + ' sources=' + v.querySelectorAll('source').length;
-        } catch (e) { return '?'; }
-      }
-      function openIn(v, why) {
-        try {
-          if (!window.__fdAuto) return false;
-          if (window.__fdNoFS) { dbg(why + ': skipped (off)'); return false; }
-          if (!v) return false;
-          if (v.__fdBusy) { dbg(why + ': skipped (busy)'); return false; }
-          var r = v.getBoundingClientRect();
-          if (r.width < 120 || r.height < 68) {
-            // Some players hide the <video> itself (0x0) and draw it inside a big player box: that box counts.
-            var box = v.closest ? v.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-]') : null;
-            var br = box ? box.getBoundingClientRect() : null;
-            var hiddenMain = r.width === 0 && r.height === 0 && !(v.muted && v.loop) && recentTap(8000) && ((v.duration || 0) >= 30 || v.querySelectorAll('source').length > 0);
-            if (!hiddenMain && (!br || br.width < 280 || br.height < 150)) { dbg(why + ': skipped (small) ' + desc(v)); return false; }
-          }
-          dbg(why + ': opening ' + desc(v));
-          v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
-          var t = v.currentTime || 0;
-          // Keep it playing, silently, so the page goes on requesting its stream (a paused video may never ask).
-          if (v.__fdWasMuted === undefined) v.__fdWasMuted = v.muted;
-          try { v.muted = true; } catch (e) {}
-          var src = v.currentSrc || v.src || '';
-          if (!/^https?:/i.test(src)) { var pn = 0, pt = setInterval(function() { var u = v.currentSrc || v.src || ''; if (/^https?:/i.test(u)) { clearInterval(pt); post(u, 'video/*'); } else if (++pn > 60) clearInterval(pt); }, 150); }
-          window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: /^https?:/i.test(src) ? src : '', t: t, why: why, sources: sourcesOf(v)});
-          return true;
-        } catch (e) { return false; }
-      }
-      ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'requestFullscreen', 'webkitRequestFullscreen'].forEach(function(n) {
-        [window.HTMLVideoElement && HTMLVideoElement.prototype, window.Element && Element.prototype].forEach(function(P) {
-          if (!P || !P[n]) return;
-          var orig = P[n];
-          P[n] = function() {
-            if (window.__fdNoFS) return Promise.resolve();
-            var v = (this.tagName === 'VIDEO') ? this : (this.querySelector ? this.querySelector('video') : null);
-            if (v && openIn(v, 'fs')) return Promise.resolve();
-            return orig.apply(this, arguments);
-          };
-        });
-      });
-      document.addEventListener('play', function(ev) {
-        var v = ev.target;
-        if (!v || v.tagName !== 'VIDEO') return;
-        dbg('play event ' + desc(v));
-        if (v.muted && v.loop) return;                       // silent looping backgrounds stay on the page
-        if (!recentTap(8000)) { dbg('play event ignored (no recent tap)'); return; }
-        openIn(v, 'play');
-      }, true);
-      // Pressing play: a tap on a video (or on a play button laid over it) that is not playing yet means the person wants
-      // to watch it. Let the page start it so its stream address shows up, then hand it to our player.
-      function videoAt(x, y) {
-        var found = null;
-        allVideos(document, []).forEach(function(v) {
-          try { var r = v.getBoundingClientRect(); if (r.width >= 120 && r.height >= 68 && x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) found = v; } catch (e) {}
-        });
-        return found;
-      }
       // Invisible ad layers: a see-through box laid over the page that swallows taps and opens an ad. When a tap lands on
       // one, remove it and pass the tap to whatever is really underneath.
       function isGhost(e) {
@@ -465,145 +390,30 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           while (e && guard++ < 4) {
             var g = e; while (g && g !== document.body && !isGhost(g)) g = g.parentElement;
             if (!g || g === document.body) return;
-            dbg('removed invisible overlay ' + g.tagName + '.' + String(g.className).slice(0, 40));
             g.style.setProperty('display', 'none', 'important');
             ev.preventDefault(); ev.stopPropagation(); if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
             e = document.elementFromPoint(ev.clientX, ev.clientY);
-            window.__fdGhostRetap = e;
           }
         } catch (x) {}
       }
       ['pointerdown', 'touchstart', 'click'].forEach(function(t) { document.addEventListener(t, clearGhosts, {capture: true, passive: false}); });
-      document.addEventListener('pointerup', function(ev) {
-        if (window.__fdNoFS) return;
-        var v = videoAt(ev.clientX, ev.clientY);
-        if (!v) {
-          // Many players only create their <video> after the first tap. A tap on a player (or anywhere in an embedded
-          // player frame) while nothing plays is a play press: open our player now and mute whatever the page starts.
-          var playing = allVideos(document, []).some(function(m) { return !m.paused && !m.ended && !(m.muted && m.loop); });
-          var tg = ev.target, ok = false;
-          try {
-            var isLink = tg && tg.closest && tg.closest('a[href],button[type=submit],input,select,textarea,[role=link]');
-            if (!isLink) {
-              if (window !== window.top) {
-                // An embedded player frame: big, widescreen, and the tap is on the picture itself (not a banner or ad box).
-                var w = window.innerWidth, h = window.innerHeight, ar = w / Math.max(h, 1);
-                ok = w >= 300 && h >= 170 && ar > 1.4 && ar < 2.3;
-              } else if (tg && tg.closest) {
-                var pb = tg.closest('[class*=play i],[class*=vjs-big],[class*=jw-display],[class*=plyr__control--overlaid]');
-                if (pb) { var br = (pb.closest('[class*=player i],[class*=video i]') || pb).getBoundingClientRect(); ok = br.width >= 280 && br.height >= 150; }
-                // A tap on a big player box whose video is hidden (0x0, fed by a source list) is a play press too.
-                if (!ok) {
-                  var pbox = tg.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-]');
-                  if (pbox && pbox.querySelector('video')) { var pr = pbox.getBoundingClientRect(); ok = pr.width >= 280 && pr.height >= 150; }
-                }
-              }
-            }
-          } catch (e) {}
-          if (window.__fdAuto && !playing && ok && !window.__fdLazy) {
-            dbg('tap: no video yet, opening anyway (' + (window !== window.top ? 'frame' : 'player') + ')');
-            window.__fdLazy = true; setTimeout(function() { window.__fdLazy = false; }, 5000);
-            var n = 0, mt = setInterval(function() {
-              allVideos(document, []).forEach(function(m) { if (m.__fdWasMuted === undefined) m.__fdWasMuted = m.muted; try { m.muted = true; } catch (e) {} });
-              if (++n > 60) clearInterval(mt);
-            }, 100);
-            var ln = 0, lt = setInterval(function() {
-              var found = ''; allVideos(document, []).forEach(function(m) { var u = m.currentSrc || m.src || ''; if (/^https?:/i.test(u)) found = u; });
-              if (found) { clearInterval(lt); post(found, 'video/*'); } else if (++ln > 80) clearInterval(lt);
-            }, 150);
-            window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: '', t: 0, why: 'tap-lazy', sources: []});
-          } else if (allVideos(document, []).length) dbg('tap: no video under the finger');
-          return;
-        }
-        if (!v.paused || (v.muted && v.loop)) return;
-        dbg('tap on paused video ' + desc(v));
-        // Open our player on the tap itself, without waiting for the page to start playing.
-        if (openIn(v, 'tap-now')) { v.__fdSeen = true; try { v.play(); } catch (e) {} return; }
-        var tries = 0;
-        var t = setInterval(function() {
-          tries++;
-          if (!v.paused && v.readyState >= 2) { clearInterval(t); v.__fdSeen = true; openIn(v, 'tap'); }
-          else if (tries > 24) clearInterval(t);
-        }, 250);
-      }, true);
-      // Safety net for players whose play event never reaches the page (video inside a shadow root, players that start
-      // before the page is listening): any video that is actually playing gets handed to our player too.
-      function allVideos(root, out) {
-        try {
-          var vs = root.querySelectorAll('video');
-          for (var i = 0; i < vs.length; i++) out.push(vs[i]);
-          var all = root.querySelectorAll('*');
-          for (var j = 0; j < all.length; j++) if (all[j].shadowRoot) allVideos(all[j].shadowRoot, out);
-        } catch (e) {}
-        return out;
-      }
-      var __fdRes = 0;
+      // Pages that load their video natively (no fetch or XHR) still show up in the resource timeline.
+      var seenResources = 0;
       setInterval(function() {
         try {
-          var es = performance.getEntriesByType('resource');
-          for (; __fdRes < es.length; __fdRes++) { var n = es[__fdRes].name; if (/\.(m3u8|mp4|webm|mov|m4v)(\?|$)/i.test(n)) post(n, ''); }
+          var entries = performance.getEntriesByType('resource');
+          for (; seenResources < entries.length; seenResources++) {
+            if (/\.(m3u8|mp4|webm|mov|m4v)(\?|$)/i.test(entries[seenResources].name)) post(entries[seenResources].name, '');
+          }
         } catch (e) {}
-        if (window.__fdNoFS) return;
-        allVideos(document, []).forEach(function(v) {
-          if (v.paused || v.ended) { v.__fdSeen = false; return; }
-          if (v.__fdSeen || (v.muted && v.loop) || v.readyState < 2) return;
-          v.__fdSeen = true;
-          if (!recentTap(8000)) return;
-          openIn(v, 'poll');
-        });
-      }, 400);
-      window.addEventListener('message', function(ev) {
-        var d = ev.data;
-        if (typeof d === 'string' && d.indexOf('__fdResume:') === 0) {
-          // Our player was closed: carry on in the page's own window from where it got to.
-          var p = d.split(':'), rt = parseFloat(p[1]), rp = p[2] === '1';
-          window.__fdResumeUntil = Date.now() + 4000; window.__fdTapAt = 0;
-          allVideos(document, []).forEach(function(m) {
-            try {
-              var r = m.getBoundingClientRect();
-              if (r.width < 120 || r.height < 68 || (m.muted && m.loop && m.__fdWasMuted === undefined)) return;
-              if (m.__fdWasMuted !== undefined) { m.muted = m.__fdWasMuted; m.__fdWasMuted = undefined; }
-              m.__fdBusy = true; m.__fdSeen = true; setTimeout(function() { m.__fdBusy = false; }, 4000);
-              if (isFinite(rt) && rt > 0 && m.duration > 0) m.currentTime = rt;
-              if (rp) m.play();
-            } catch (e) {}
-          });
-          for (var k = 0; k < window.frames.length; k++) { try { window.frames[k].postMessage(d, '*'); } catch (e) {} }
-          return;
-        }
-        if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
-        window.__fdNoFS = (d === '__fdMedia:off');
-        if (!window.__fdNoFS) {
-          try { allVideos(document, []).forEach(function(m) { if (m.__fdWasMuted !== undefined) { m.muted = m.__fdWasMuted; m.__fdWasMuted = undefined; } }); } catch (e) {}
-        }
-        if (window.__fdNoFS) {
-          try { document.querySelectorAll('video,audio').forEach(function(m) { try { m.pause(); } catch (e) {} }); } catch (e) {}
-          try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
-        }
-        for (var i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage(d, '*'); } catch (e) {} }
-      });
-      ['webkitbeginfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange', 'webkitfullscreenchange'].forEach(function(t) {
-        document.addEventListener(t, function(ev) {
-          try {
-            var v = ev.target, m = (v && v.webkitPresentationMode) || '';
-            if (t === 'webkitbeginfullscreen' || m === 'fullscreen' || document.fullscreenElement || document.webkitFullscreenElement) {
-              var vv = (v && v.tagName === 'VIDEO') ? v : document.querySelector('video');
-              window.webkit.messageHandlers.fdMedia.postMessage({fs: true, t: vv ? (vv.currentTime || 0) : 0});
-            }
-          } catch (e) {}
-        }, true);
-      });
-      ['webkitendfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange', 'webkitfullscreenchange'].forEach(function(t) {
-        document.addEventListener(t, function(ev) {
-          try {
-            var v = ev.target, m = (v && v.webkitPresentationMode) || '';
-            if (t === 'webkitendfullscreen' || (t !== 'fullscreenchange' && t !== 'webkitfullscreenchange' && m !== 'fullscreen') ||
-                ((t === 'fullscreenchange' || t === 'webkitfullscreenchange') && !document.fullscreenElement && !document.webkitFullscreenElement)) {
-              window.webkit.messageHandlers.fdMedia.postMessage({fs: false});
-            }
-          } catch (e) {}
-        }, true);
-      });
+      }, 1000);
+      // Tell the app when a video goes native full screen, so it can add its Download button there.
+      document.addEventListener('webkitbeginfullscreen', function() {
+        try { window.webkit.messageHandlers.fdMedia.postMessage({fs: true}); } catch (e) {}
+      }, true);
+      document.addEventListener('webkitendfullscreen', function() {
+        try { window.webkit.messageHandlers.fdMedia.postMessage({fs: false}); } catch (e) {}
+      }, true);
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {
@@ -664,7 +474,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         cfg.userContentController.add(mediaHandler, name: "fdMedia")
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false     // no pop-ups without a real tap
         cfg.allowsInlineMediaPlayback = true
-        cfg.preferences.isElementFullscreenEnabled = false              // full screen is FlashDown's own player
+        cfg.preferences.isElementFullscreenEnabled = true
         cfg.allowsPictureInPictureMediaPlayback = true
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         cfg.mediaTypesRequiringUserActionForPlayback = .all                // no autoplaying video ads
@@ -872,115 +682,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
 
-    /// A page video was started or sent full screen: play it in FlashDown's own player instead.
-    func openInPlayer(src: String, time: Double, sources: [[String: Any]]) {
-        // Our player is already up and still looking for the address: this request may carry it (the page often sets
-        // the video's address a moment after the tap).
-        if let s = AppState.shared.activeStream, s.isWaiting, s.sourceTab === self {
-            if !src.isEmpty || !sources.isEmpty { lateOffer = (src, sources) }
-            return
-        }
-        if AppState.shared.hasActiveStream { return }
-        lateOffer = nil
-        // Open our player this instant, on a spinner; the stream address is filled in as soon as it is known.
-        let name = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        let vc = AppState.shared.beginStream(title: name.isEmpty ? (url?.host ?? "Video") : name, start: time)
-        vc?.sourceTab = self
-        // Failsafe: if our player never comes up, the page must not stay frozen.
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 12_000_000_000)
-            if let self, self.mediaSuspended, !AppState.shared.hasActiveStream { self.setMediaSuspended(false) }
-        }
-        Task { @MainActor in
-            let offered = sources.compactMap { d -> (String, Int)? in
-                guard let u = d["url"] as? String, !u.isEmpty else { return nil }
-                return (u, (d["q"] as? Int) ?? 0)
-            }
-            @MainActor func pick() -> URL? {
-                if let l = self.lateOffer {
-                    let ls = l.1.compactMap { d -> (String, Int)? in
-                        guard let u = d["url"] as? String, !u.isEmpty else { return nil }
-                        return (u, (d["q"] as? Int) ?? 0)
-                    }
-                    if let best = ls.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
-                    if let u = URL(string: l.0), ["http", "https"].contains(u.scheme ?? "") { return u }
-                }
-                if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
-                if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { return u }
-                // The newest stream the page asked for is the one it is playing now (older ones are earlier videos or ads).
-                if let m = media.last(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { return URL(string: m.url) }
-                return nil
-            }
-            // Give the page's stream request a moment to show up, and keep looking for a few seconds if it has not yet.
-            var chosen = pick()          // usually known already: open at once, no waiting
-            VideoLog.shared.add("app: open requested, src=\(src.isEmpty ? "none" : String(src.prefix(60))) offered=\(offered.count) sniffed=\(media.count) (\(media.suffix(3).map { "\($0.kind.rawValue):\(String($0.url.suffix(40)))" }.joined(separator: ", ")))")
-            var waited = 0
-            while chosen == nil && waited < 22 {
-                try? await Task.sleep(nanoseconds: 350_000_000)
-                chosen = pick()
-                waited += 1
-            }
-            VideoLog.shared.add(chosen == nil ? "app: no stream address found" : "app: playing \(String(chosen!.absoluteString.suffix(70)))")
-            guard let first = chosen else {
-                vc?.abortWaiting()
-                setMediaSuspended(false)
-                // No address to hand our player (a site that streams through the page itself): play it, and still
-                // go full screen with the system player.
-                webView.evaluateJavaScript("""
-                    (function(){var done=false;document.querySelectorAll('video').forEach(function(v){try{
-                      v.__fdBusy=true;setTimeout(function(){v.__fdBusy=false},3000);v.play();
-                      if(!done){var f=v.webkitEnterFullscreen||v.webkitEnterFullScreen;if(f){f.call(v);done=true;}}
-                    }catch(e){}})})()
-                    """, completionHandler: nil)
-                AppState.shared.show("No stream address found for this video, so the page is playing it.")
-                return
-            }
-            requestHeaders(for: first) { headers in
-                Task { @MainActor in
-                    var target = first
-                    // A stream's master list lets the player pick the best quality itself.
-                    for item in self.media where item.kind == .hls {
-                        guard let iu = URL(string: item.url) else { continue }
-                        let list = (try? await HLS.variants(url: iu, headers: headers)) ?? []
-                        if !list.isEmpty { target = iu; break }
-                    }
-                    self.pauseMedia()          // the page's own copy stops now that ours is about to play
-                    if let vc = vc, vc.isAlive { vc.provide(url: target, headers: headers) }
-                    else { AppState.shared.play(target, title: name.isEmpty ? (target.host ?? "Video") : name, headers: headers, start: time) }
-                }
-            }
-        }
-    }
-
-    /// The page's video just went full screen: put a Download button on whatever player appeared.
-    func videoWentFullscreen(time: Double = 0) {
-        // Our player is already up: the page's own full-screen player must not cover it.
-        if AppState.shared.hasActiveStream {
-            webView.closeAllMediaPresentations { }
-            return
-        }
-        // Use FlashDown's own player (it has the Download button in its controls) whenever we know the video's address.
-        if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }),
-           let u = URL(string: m.url) {
-            pauseMedia()
-            webView.closeAllMediaPresentations { [weak self] in
-                Task { @MainActor in
-                    guard let self = self else { return }
-                    try? await Task.sleep(nanoseconds: 300_000_000)
-                    self.requestHeaders(for: u) { headers in
-                        Task { @MainActor in
-                            AppState.shared.play(u, title: MediaActions.title(m), headers: headers, start: time)
-                            // WebKit can finish opening its own player a moment late; keep closing it so ours stays on top.
-                            for d in [0.4, 0.9, 1.6, 2.5] {
-                                try? await Task.sleep(nanoseconds: UInt64(d * 1_000_000_000) / 2)
-                                self.webView.closeAllMediaPresentations { }
-                            }
-                        }
-                    }
-                }
-            }
-            return
-        }
+    /// A page video went native full screen: add FlashDown's Download button on top of it.
+    func videoWentFullscreen() {
         for delay in [0.4, 1.0, 2.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
@@ -1016,18 +719,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             return
         }
         MediaActions.download(m, tab: self, app: AppState.shared, choose: { _ in }, started: { })
-    }
-
-    /// Stops any video playing inside the page (it would otherwise pop back up full screen when the phone turns).
-    func pauseMedia() { setMediaSuspended(true) }
-    var lateOffer: (String, [[String: Any]])?
-
-    /// Our player was closed: the page's own video carries on from where ours got to.
-    func resumeInPage(time: Double, play: Bool) {
-        guard time.isFinite else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-            self?.webView.evaluateJavaScript("window.postMessage('__fdResume:\(time):\(play ? 1 : 0)','*')", completionHandler: nil)
-        }
     }
 
     /// On: nothing in the page plays or goes full screen. Off: the page is back to normal.

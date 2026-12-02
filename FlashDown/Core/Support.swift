@@ -118,18 +118,6 @@ extension SearchEngine {
     }
 }
 
-/// A short rolling log of what the video detection saw, shown in Settings so a failing site can be diagnosed.
-@MainActor
-final class VideoLog: ObservableObject {
-    static let shared = VideoLog()
-    @Published var lines: [String] = []
-    func add(_ s: String) {
-        let f = DateFormatter(); f.dateFormat = "HH:mm:ss"
-        lines.append("\(f.string(from: Date())) \(s)")
-        if lines.count > 60 { lines.removeFirst(lines.count - 60) }
-    }
-}
-
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     private let d = UserDefaults.standard
