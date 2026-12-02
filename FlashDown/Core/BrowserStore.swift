@@ -420,6 +420,41 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         });
         return found;
       }
+      // Invisible ad layers: a see-through box laid over the page that swallows taps and opens an ad. When a tap lands on
+      // one, remove it and pass the tap to whatever is really underneath.
+      function isGhost(e) {
+        try {
+          if (!e || e === document.body || e === document.documentElement || e.tagName === 'VIDEO') return false;
+          var cs = getComputedStyle(e), r = e.getBoundingClientRect();
+          var area = r.width * r.height, vp = window.innerWidth * window.innerHeight;
+          if (area < 1500 || cs.visibility === 'hidden') return false;
+          if (e.querySelector && e.querySelector('video')) return false;
+          var pos = cs.position === 'fixed' || cs.position === 'absolute';
+          var seeThrough = parseFloat(cs.opacity) <= 0.03 ||
+            ((cs.backgroundColor === 'rgba(0, 0, 0, 0)' || cs.backgroundColor === 'transparent') && cs.backgroundImage === 'none' &&
+             !(e.innerText || '').trim() && !(e.querySelector && e.querySelector('img,svg,canvas,picture,video,input,button')) && e.tagName !== 'IFRAME');
+          if (e.tagName === 'IFRAME' && parseFloat(cs.opacity) > 0.03) return false;
+          var z = parseInt(cs.zIndex, 10) || 0;
+          var overlay = pos && (area > vp * 0.2 || z >= 1000);
+          var adLink = e.tagName === 'A' && (e.target === '_blank' || /^https?:/.test(e.href || ''));
+          return seeThrough && (overlay || (adLink && pos));
+        } catch (x) { return false; }
+      }
+      function clearGhosts(ev) {
+        try {
+          var guard = 0, e = document.elementFromPoint(ev.clientX, ev.clientY);
+          while (e && guard++ < 4) {
+            var g = e; while (g && g !== document.body && !isGhost(g)) g = g.parentElement;
+            if (!g || g === document.body) return;
+            dbg('removed invisible overlay ' + g.tagName + '.' + String(g.className).slice(0, 40));
+            g.style.setProperty('display', 'none', 'important');
+            ev.preventDefault(); ev.stopPropagation(); if (ev.stopImmediatePropagation) ev.stopImmediatePropagation();
+            e = document.elementFromPoint(ev.clientX, ev.clientY);
+            window.__fdGhostRetap = e;
+          }
+        } catch (x) {}
+      }
+      ['pointerdown', 'touchstart', 'click'].forEach(function(t) { document.addEventListener(t, clearGhosts, {capture: true, passive: false}); });
       document.addEventListener('pointerup', function(ev) {
         if (window.__fdNoFS) return;
         var v = videoAt(ev.clientX, ev.clientY);
