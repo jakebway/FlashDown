@@ -339,7 +339,13 @@ struct AddressBar: View {
         .frame(width: width)
         .modifier(GlassPill())
         .overlay {
-            if compact { Color.clear.contentShape(Capsule()).onTapGesture { tab.setChrome(hidden: false) } }
+            if compact {
+                Color.clear.contentShape(Capsule()).onTapGesture {
+                    tab.setChrome(hidden: false)
+                    // Once the bar is back at full size, put the cursor in it ready to type.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true }
+                }
+            }
         }
         // Safari's gestures on the address bar: swipe sideways to change tab (past the last one opens a new tab),
         // swipe up to see all the tabs.
