@@ -366,6 +366,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       }
       // Every page video plays in FlashDown's own player: pressing play, or any full-screen request, opens it there.
       window.__fdNoFS = false;
+      // Our player opens only when the person presses play: a tap just before the video starts. A video that carries on
+      // playing in the page (after our player is closed) never reopens it.
+      window.__fdTapAt = 0; window.__fdResumeUntil = 0;
+      ['pointerdown', 'touchstart', 'click', 'keydown'].forEach(function(t) { document.addEventListener(t, function() { window.__fdTapAt = Date.now(); }, true); });
+      function recentTap(ms) { return Date.now() - window.__fdTapAt < ms && Date.now() > window.__fdResumeUntil; }
       function dbg(s) { try { window.webkit.messageHandlers.fdMedia.postMessage({log: location.host + ' · ' + s}); } catch (e) {} }
       function desc(v) {
         try {
@@ -409,6 +414,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (!v || v.tagName !== 'VIDEO') return;
         dbg('play event ' + desc(v));
         if (v.muted && v.loop) return;                       // silent looping backgrounds stay on the page
+        if (!recentTap(8000)) { dbg('play event ignored (no recent tap)'); return; }
         openIn(v, 'play');
       }, true);
       // Pressing play: a tap on a video (or on a play button laid over it) that is not playing yet means the person wants
@@ -442,6 +448,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       }
       function clearGhosts(ev) {
         try {
+          if (window !== window.top) return;
           var guard = 0, e = document.elementFromPoint(ev.clientX, ev.clientY);
           while (e && guard++ < 4) {
             var g = e; while (g && g !== document.body && !isGhost(g)) g = g.parentElement;
@@ -520,11 +527,29 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           if (v.paused || v.ended) { v.__fdSeen = false; return; }
           if (v.__fdSeen || (v.muted && v.loop) || v.readyState < 2) return;
           v.__fdSeen = true;
+          if (!recentTap(8000)) return;
           openIn(v, 'poll');
         });
       }, 400);
       window.addEventListener('message', function(ev) {
         var d = ev.data;
+        if (typeof d === 'string' && d.indexOf('__fdResume:') === 0) {
+          // Our player was closed: carry on in the page's own window from where it got to.
+          var p = d.split(':'), rt = parseFloat(p[1]), rp = p[2] === '1';
+          window.__fdResumeUntil = Date.now() + 4000; window.__fdTapAt = 0;
+          allVideos(document, []).forEach(function(m) {
+            try {
+              var r = m.getBoundingClientRect();
+              if (r.width < 120 || r.height < 68 || (m.muted && m.loop && m.__fdWasMuted === undefined)) return;
+              if (m.__fdWasMuted !== undefined) { m.muted = m.__fdWasMuted; m.__fdWasMuted = undefined; }
+              m.__fdBusy = true; m.__fdSeen = true; setTimeout(function() { m.__fdBusy = false; }, 4000);
+              if (isFinite(rt) && rt > 0 && m.duration > 0) m.currentTime = rt;
+              if (rp) m.play();
+            } catch (e) {}
+          });
+          for (var k = 0; k < window.frames.length; k++) { try { window.frames[k].postMessage(d, '*'); } catch (e) {} }
+          return;
+        }
         if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
         window.__fdNoFS = (d === '__fdMedia:off');
         if (!window.__fdNoFS) {
@@ -832,6 +857,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         // Open our player this instant, on a spinner; the stream address is filled in as soon as it is known.
         let name = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
         let vc = AppState.shared.beginStream(title: name.isEmpty ? (url?.host ?? "Video") : name, start: time)
+        vc?.sourceTab = self
         // Failsafe: if our player never comes up, the page must not stay frozen.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 12_000_000_000)
@@ -958,6 +984,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// Stops any video playing inside the page (it would otherwise pop back up full screen when the phone turns).
     func pauseMedia() { setMediaSuspended(true) }
+
+    /// Our player was closed: the page's own video carries on from where ours got to.
+    func resumeInPage(time: Double, play: Bool) {
+        guard time.isFinite else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.webView.evaluateJavaScript("window.postMessage('__fdResume:\(time):\(play ? 1 : 0)','*')", completionHandler: nil)
+        }
+    }
 
     /// On: nothing in the page plays or goes full screen. Off: the page is back to normal.
     func setMediaSuspended(_ on: Bool) {
