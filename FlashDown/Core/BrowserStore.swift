@@ -426,6 +426,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (!v) { if (allVideos(document, []).length) dbg('tap: no video under the finger'); return; }
         if (!v.paused || (v.muted && v.loop)) return;
         dbg('tap on paused video ' + desc(v));
+        // Open our player on the tap itself, without waiting for the page to start playing.
+        if (openIn(v, 'tap-now')) { v.__fdSeen = true; try { v.play(); } catch (e) {} return; }
         var tries = 0;
         var t = setInterval(function() {
           tries++;
@@ -444,7 +446,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         } catch (e) {}
         return out;
       }
+      var __fdRes = 0;
       setInterval(function() {
+        try {
+          var es = performance.getEntriesByType('resource');
+          for (; __fdRes < es.length; __fdRes++) { var n = es[__fdRes].name; if (/\.(m3u8|mp4|webm|mov|m4v)(\?|$)/i.test(n)) post(n, ''); }
+        } catch (e) {}
         if (window.__fdNoFS) return;
         allVideos(document, []).forEach(function(v) {
           if (v.paused || v.ended) { v.__fdSeen = false; return; }

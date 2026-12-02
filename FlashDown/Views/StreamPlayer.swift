@@ -260,7 +260,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         view.addSubview(spinner)
         NSLayoutConstraint.activate([spinner.centerXAnchor.constraint(equalTo: view.centerXAnchor),
                                      spinner.centerYAnchor.constraint(equalTo: view.centerYAnchor)])
-        if waiting { spinner.startAnimating() }
+        
         rateObserver = player.observe(\.timeControlStatus, options: [.new]) { [weak self] p, _ in
             let playing = p.timeControlStatus != .paused
             Task { @MainActor in
