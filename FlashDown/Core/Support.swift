@@ -15,8 +15,6 @@ enum Theme {
     static let bolt = Color(red: 1.0, green: 0.82, blue: 0.10)
     static let green = Color(red: 0.20, green: 0.78, blue: 0.40)
     static let red = Color(red: 0.92, green: 0.26, blue: 0.21)
-    static let gradient = LinearGradient(colors: [Color(red: 0.78, green: 0.70, blue: 1.0), Color(red: 0.55, green: 0.42, blue: 0.93)],
-                                         startPoint: .top, endPoint: .bottom)
 }
 
 // MARK: - Formatting

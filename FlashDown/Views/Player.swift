@@ -129,7 +129,6 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
         player = nil
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(false) }
         if controller?.presentingViewController != nil { controller?.dismiss(animated: true) }
-        AppState.shared.activePlayer = nil
     }
 
     // Picture in Picture

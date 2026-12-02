@@ -17,7 +17,6 @@ final class AppState: ObservableObject {
     @Published var managerTab = 0           // 0 Downloads, 1 Files, 2 Settings, 3 Videos
     @Published var toast: Toast?
     /// The video player currently on screen (or in Picture in Picture), kept alive here.
-    var activePlayer: AVPlayerViewController?
     var activeStream: StreamPlayerViewController?
     /// Is our player really up? A player that was dismissed some way that skipped its cleanup must not block every
     /// later video, so a stale one is cleared here.

@@ -238,13 +238,6 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     }
 }
 
-struct PageFile: Identifiable, Hashable {
-    let id = UUID()
-    var url: String
-    var title: String
-    var kind: String
-}
-
 @MainActor
 final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, UIGestureRecognizerDelegate {
     let id = UUID()
@@ -259,7 +252,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var canGoBack = false
     @Published var canGoForward = false
     @Published var snapshot: UIImage?
-    @Published var fileCount = 0
     @Published var desktopMode = false
     @Published var findFound = true
     @Published var media: [MediaItem] = []
@@ -620,38 +612,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         webView.evaluateJavaScript("window.getSelection().removeAllRanges()", completionHandler: nil)
     }
 
-    // MARK: Files on the page (the sniffer)
-
-    func scanFiles(_ done: @escaping ([PageFile]) -> Void) {
-        let js = """
-        (function(){
-          var ext=/\\.(zip|rar|7z|tar|gz|tgz|bz2|xz|iso|dmg|pkg|ipa|apk|exe|msi|deb|pdf|epub|mobi|cbz|cbr|cb7|mp3|m4a|flac|wav|aac|ogg|mp4|m4v|mov|mkv|avi|webm|wmv|flv|torrent|doc|docx|xls|xlsx|ppt|pptx|csv|json|jpg|jpeg|png|gif|webp|heic)(\\?|#|$)/i;
-          var seen={},out=[];
-          function add(u,t,k){try{u=new URL(u,location.href).href;}catch(e){return;}
-            if(!/^https?:/i.test(u)||seen[u])return; seen[u]=1; out.push({url:u,title:(t||'').trim().slice(0,120),kind:k});}
-          document.querySelectorAll('a[href]').forEach(function(a){
-            if(ext.test(a.getAttribute('href')||'')||a.hasAttribute('download')) add(a.href,a.textContent||a.getAttribute('download'),'link');});
-          document.querySelectorAll('video,audio').forEach(function(v){
-            if(v.currentSrc&&!/^blob:/.test(v.currentSrc)) add(v.currentSrc,document.title,'media');
-            v.querySelectorAll('source[src]').forEach(function(s){add(s.src,document.title,'media');});});
-          var m=document.querySelector('meta[property="og:video"],meta[property="og:video:url"]'); if(m) add(m.content,document.title,'media');
-          return JSON.stringify(out.slice(0,300));
-        })()
-        """
-        webView.evaluateJavaScript(js) { result, _ in
-            var files: [PageFile] = []
-            if let s = result as? String, let data = s.data(using: .utf8),
-               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
-                for o in arr {
-                    guard let u = o["url"] as? String else { continue }
-                    let t = (o["title"] as? String) ?? ""
-                    files.append(PageFile(url: u, title: t.isEmpty ? Net.nameFromURL(URL(string: u) ?? URL(fileURLWithPath: u)) : t, kind: (o["kind"] as? String) ?? "link"))
-                }
-            }
-            DispatchQueue.main.async { done(files) }
-        }
-    }
-
     // MARK: Handing a file to the download engine
 
     func videoPressed(url: String, sources: [[String: Any]] = []) {
@@ -909,9 +869,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in self?.samplePageColor() }
         if let url = webView.url, !isPrivate, url.scheme?.hasPrefix("http") == true {
             store?.recordVisit(title: webView.title ?? "", url: url)
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            self?.scanFiles { files in self?.fileCount = files.count }
         }
     }
 
