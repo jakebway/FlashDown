@@ -189,26 +189,11 @@ extension AppState {
     func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {
         guard let top = Presenter.top() else { return }
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }
-        if !url.isFileURL {
-            if activeStream != nil { return }
-            let vc = StreamPlayerViewController(url: url, headers: headers, title: title, start: start)
-            activeStream = vc
-            top.present(vc, animated: true)
-            return
-        }
-        let session = PlayerSession(item: PlayerItem(url: url, title: title, headers: headers))
-        let vc = FDPlayerViewController()
-        vc.session = session
-        vc.player = session.player
-        vc.delegate = session
-        vc.allowsPictureInPicturePlayback = true
-        vc.canStartPictureInPictureAutomaticallyFromInline = true
-        vc.updatesNowPlayingInfoCenter = true
-        vc.modalPresentationStyle = .fullScreen
-        session.controller = vc
-        if !url.isFileURL { vc.downloadAction = { [weak session] in session?.download() } }
-        activePlayer = vc
+        if activeStream != nil { return }
+        let vc = StreamPlayerViewController(url: url, headers: headers, title: title, start: start)
+        activeStream = vc
         top.present(vc, animated: true)
+        return
     }
 }
 

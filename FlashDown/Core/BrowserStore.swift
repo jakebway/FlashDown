@@ -163,6 +163,11 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
+        if (body["open"] as? Bool) == true {
+            tab?.openInPlayer(src: (body["src"] as? String) ?? "", time: (body["t"] as? Double) ?? 0,
+                              sources: (body["sources"] as? [[String: Any]]) ?? [])
+            return
+        }
         if let fs = body["fs"] as? Bool { if fs { tab?.videoWentFullscreen(time: (body["t"] as? Double) ?? 0) } else { DownloadOverlay.removeAll() }; return }
         guard let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
@@ -294,15 +299,40 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         } catch (e) {}
         return out;
       }
-      // While FlashDown's own player is open, the page may not pause-then-pop-up its video full screen (it does that on rotation).
+      // Every page video plays in FlashDown's own player: pressing play, or any full-screen request, opens it there.
       window.__fdNoFS = false;
+      function openIn(v, why) {
+        try {
+          if (window.__fdNoFS || !v || v.__fdBusy) return false;
+          var r = v.getBoundingClientRect();
+          if (r.width < 160 || r.height < 90) return false;
+          v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
+          var t = v.currentTime || 0;
+          try { v.pause(); } catch (e) {}
+          var src = v.currentSrc || v.src || '';
+          window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: /^https?:/i.test(src) ? src : '', t: t, why: why, sources: sourcesOf(v)});
+          return true;
+        } catch (e) { return false; }
+      }
       ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'requestFullscreen', 'webkitRequestFullscreen'].forEach(function(n) {
         [window.HTMLVideoElement && HTMLVideoElement.prototype, window.Element && Element.prototype].forEach(function(P) {
           if (!P || !P[n]) return;
           var orig = P[n];
-          P[n] = function() { if (window.__fdNoFS) return Promise.resolve(); return orig.apply(this, arguments); };
+          P[n] = function() {
+            if (window.__fdNoFS) return Promise.resolve();
+            var v = (this.tagName === 'VIDEO') ? this : (this.querySelector ? this.querySelector('video') : null);
+            if (v && openIn(v, 'fs')) return Promise.resolve();
+            return orig.apply(this, arguments);
+          };
         });
       });
+      document.addEventListener('play', function(ev) {
+        var v = ev.target;
+        if (!v || v.tagName !== 'VIDEO') return;
+        if (v.muted && v.loop) return;                       // little looping previews stay on the page
+        if (v.duration && isFinite(v.duration) && v.duration < 40) return;
+        openIn(v, 'play');
+      }, true);
       window.addEventListener('message', function(ev) {
         var d = ev.data;
         if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
@@ -395,6 +425,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         cfg.userContentController.add(mediaHandler, name: "fdMedia")
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false     // no pop-ups without a real tap
         cfg.allowsInlineMediaPlayback = true
+        cfg.preferences.isElementFullscreenEnabled = false              // full screen is FlashDown's own player
         cfg.allowsPictureInPictureMediaPlayback = true
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         cfg.mediaTypesRequiringUserActionForPlayback = .all                // no autoplaying video ads
@@ -593,6 +624,42 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             AppState.shared.show("No downloadable video found yet. Press play first, then hold the video again.")
         } else {
             pressed = list
+        }
+    }
+
+    /// A page video was started or sent full screen: play it in FlashDown's own player instead.
+    func openInPlayer(src: String, time: Double, sources: [[String: Any]]) {
+        if AppState.shared.activeStream != nil { return }
+        pauseMedia()
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 700_000_000)      // let the page's stream request show up
+            var chosen: URL?
+            let offered = sources.compactMap { d -> (String, Int)? in
+                guard let u = d["url"] as? String, !u.isEmpty else { return nil }
+                return (u, (d["q"] as? Int) ?? 0)
+            }
+            if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { chosen = u }
+            else if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { chosen = u }
+            else if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { chosen = URL(string: m.url) }
+            guard let first = chosen else {
+                setMediaSuspended(false)
+                webView.evaluateJavaScript("document.querySelectorAll('video').forEach(function(v){try{v.__fdBusy=true;v.play()}catch(e){}})", completionHandler: nil)
+                AppState.shared.show("Couldn't find this video's address, so the page is playing it.")
+                return
+            }
+            requestHeaders(for: first) { headers in
+                Task { @MainActor in
+                    var target = first
+                    // A stream's master list lets the player pick the best quality itself.
+                    for item in self.media where item.kind == .hls {
+                        guard let iu = URL(string: item.url) else { continue }
+                        let list = (try? await HLS.variants(url: iu, headers: headers)) ?? []
+                        if !list.isEmpty { target = iu; break }
+                    }
+                    let name = self.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                    AppState.shared.play(target, title: name.isEmpty ? (target.host ?? "Video") : name, headers: headers, start: time)
+                }
+            }
         }
     }
 

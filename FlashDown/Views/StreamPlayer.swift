@@ -39,8 +39,10 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         self.url = url
         self.headers = headers
         self.titleText = title
-        self.startTime = start
-        let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let saved = url.isFileURL ? Media.position(url) : 0
+        self.startTime = start > 0 ? start : (saved > 5 ? saved - 2 : 0)
+        let asset = url.isFileURL ? AVURLAsset(url: url)
+            : AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
@@ -118,6 +120,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
                 if self?.player.timeControlStatus != .paused { self?.player.rate = Float(r) }
             }
         })
+        dl.isHidden = url.isFileURL
         let top = UIStackView(arrangedSubviews: [close, dl, pipButton, speedButton])
         top.axis = .horizontal
         top.spacing = 10
@@ -262,6 +265,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
 
     private func tick(_ t: Double) {
         guard let dur = player.currentItem?.duration.seconds, dur.isFinite, dur > 0 else { return }
+        if url.isFileURL, t > 1 { Media.setPosition(url, t > dur - 8 ? 0 : t) }
         if !scrubbing {
             slider.maximumValue = Float(dur)
             slider.value = Float(t)
