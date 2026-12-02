@@ -598,13 +598,30 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// The page's video just went full screen: put a Download button on whatever player appeared.
     func videoWentFullscreen(time: Double = 0) {
-        // Use FlashDown's own player (it has the Download button in its controls) whenever we know the video's address.
-        if AppState.shared.activeStream == nil,
-           let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }),
-           let u = URL(string: m.url) {
+        // Our player is already up: the page's own full-screen player must not cover it.
+        if AppState.shared.activeStream != nil {
             webView.closeAllMediaPresentations { }
-            requestHeaders(for: u) { headers in
-                Task { @MainActor in AppState.shared.play(u, title: MediaActions.title(m), headers: headers, start: time) }
+            return
+        }
+        // Use FlashDown's own player (it has the Download button in its controls) whenever we know the video's address.
+        if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }),
+           let u = URL(string: m.url) {
+            pauseMedia()
+            webView.closeAllMediaPresentations { [weak self] in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    self.requestHeaders(for: u) { headers in
+                        Task { @MainActor in
+                            AppState.shared.play(u, title: MediaActions.title(m), headers: headers, start: time)
+                            // WebKit can finish opening its own player a moment late; keep closing it so ours stays on top.
+                            for d in [0.4, 0.9, 1.6, 2.5] {
+                                try? await Task.sleep(nanoseconds: UInt64(d * 1_000_000_000) / 2)
+                                self.webView.closeAllMediaPresentations { }
+                            }
+                        }
+                    }
+                }
             }
             return
         }
