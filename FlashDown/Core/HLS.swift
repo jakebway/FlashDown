@@ -12,11 +12,11 @@ struct HLSVariant: Identifiable {
 
 extension Array where Element == HLSVariant {
     /// Best picture for the least storage: tallest resolution, then the highest bitrate at that height (lower-bitrate twins look visibly softer).
-    /// H.264 is preferred so the result is always playable and convertible.
+    /// HEVC is allowed (iPhones play it natively); AV1 is skipped.
     var mostEfficient: HLSVariant? {
         let playable = filter { v in
             let c = v.codecs.lowercased()
-            return c.isEmpty || c.contains("avc1") || c.contains("mp4a") && !c.contains("hvc1") && !c.contains("hev1") && !c.contains("av01")
+            return c.isEmpty || !c.contains("av01")
         }
         let pool = playable.isEmpty ? self : playable
         // Without RESOLUTION tags, fall back to the highest bitrate (never the lowest).

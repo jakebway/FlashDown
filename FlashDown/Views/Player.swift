@@ -113,6 +113,24 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
         if dur.isFinite, dur > 0, t > dur - 8 { Media.setPosition(item.url, 0) } else { Media.setPosition(item.url, t) }
     }
 
+    /// Saves the video being streamed (best quality) into Downloads.
+    func download() {
+        let url = item.url, headers = item.headers, name = item.title
+        guard !url.isFileURL else { return }
+        Task { @MainActor in
+            let app = AppState.shared
+            if url.absoluteString.lowercased().contains(".m3u8") {
+                let list = (try? await HLS.variants(url: url, headers: headers)) ?? []
+                let best = list.mostEfficient
+                _ = DownloadManager.shared.addHLS(url: best?.url ?? url, headers: headers, name: name)
+                app.show(best.map { "Downloading \($0.label)" } ?? "Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
+            } else {
+                _ = DownloadManager.shared.add(url: url, headers: headers, name: name + "." + (url.pathExtension.isEmpty ? "mp4" : url.pathExtension))
+                app.show("Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
+            }
+        }
+    }
+
     func save() { if let t = player?.currentTime().seconds { remember(t) } }
 
     /// Stops playback and lets everything go.
@@ -169,6 +187,24 @@ extension AppState {
         vc.updatesNowPlayingInfoCenter = true
         vc.modalPresentationStyle = .fullScreen
         session.controller = vc
+        if !url.isFileURL, let overlay = vc.contentOverlayView {
+            let b = UIButton(type: .system)
+            var cfg = UIButton.Configuration.filled()
+            cfg.image = UIImage(systemName: "arrow.down.circle.fill")
+            cfg.title = "Download"
+            cfg.imagePadding = 6
+            cfg.cornerStyle = .capsule
+            cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.55)
+            cfg.baseForegroundColor = .white
+            b.configuration = cfg
+            b.addAction(UIAction { [weak session] _ in session?.download() }, for: .touchUpInside)
+            b.translatesAutoresizingMaskIntoConstraints = false
+            overlay.addSubview(b)
+            NSLayoutConstraint.activate([
+                b.topAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.topAnchor, constant: 8),
+                b.trailingAnchor.constraint(equalTo: overlay.safeAreaLayoutGuide.trailingAnchor, constant: -16)
+            ])
+        }
         activePlayer = vc
         top.present(vc, animated: true)
     }
