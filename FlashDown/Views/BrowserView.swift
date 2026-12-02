@@ -70,6 +70,12 @@ struct BrowserScreen: View {
 
     /// The address bubble shares the status-bar row (the left and middle of it are empty), so the page starts right under it.
     private var band: CGFloat { max(topInset, 50) }
+    /// Space to leave at the right of the address bar for the Duo's clock/status widget. The unfolded screen is wide
+    /// even when held upright, so go by width as well as by orientation.
+    private func statusClear(width: CGFloat) -> CGFloat {
+        if UIDevice.current.userInterfaceIdiom == .phone && width > 500 { return 108 }
+        return cameraGuard > 0 ? 90 : 12
+    }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
     var body: some View {
@@ -83,7 +89,7 @@ struct BrowserScreen: View {
                 // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
                 GeometryReader { geo in
                     // Run right up to the camera / status widget, leaving the same gap there as on the left.
-                    let right: CGFloat = cameraGuard > 0 ? (geo.size.width > 500 ? 108 : 90) : 12
+                    let right = statusClear(width: geo.size.width)
                     let full = max(140, geo.size.width - 12 - right)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
@@ -98,7 +104,7 @@ struct BrowserScreen: View {
                     SuggestionsPanel(tab: tab)
                         .padding(.top, band + 4)
                         .padding(.leading, 12)
-                        .padding(.trailing, cameraGuard > 0 ? 100 : 12)
+                        .padding(.trailing, max(12, statusClear(width: UIScreen.main.bounds.width) - 8))
                         .transition(.opacity)
                 }
                 if tab.isLoading {
