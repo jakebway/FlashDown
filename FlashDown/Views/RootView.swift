@@ -37,7 +37,7 @@ struct RootView: View {
         GeometryReader { geo in
             let side = max(geo.safeAreaInsets.leading, geo.safeAreaInsets.trailing)
             let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
-            let guardW: CGFloat = wide ? 124 : 0
+            let guardW: CGFloat = wide ? DuoLayout.cameraW : 0
             let insets = Presenter.windowInsets()
             // Hiding the status bar can shrink the window's top inset; keep the largest seen for this width so the
             // layout does not jump when the bars tuck away.
@@ -53,6 +53,7 @@ struct RootView: View {
         // opening it never squeezes the layout. The insets are added back by hand where controls need them.
         .ignoresSafeArea(.all, edges: .all)
         .background(Theme.bg.ignoresSafeArea())
+        .statusBarHidden(true)
         .fullScreenCover(isPresented: $app.showManager) { ManagerView() }
         .task { await store.start() }
     }

@@ -65,6 +65,12 @@ struct ScreenHeader<Trailing: View>: View {
 
 /// The static top of a screen. It stays left of the camera and status widget (so nothing tappable hides there), and
 /// is at least as tall as that corner, so the scrolling content below never starts underneath it.
+/// The Duo's top-right corner. With the status widget hidden (everywhere but Settings) only the camera cutout is left.
+enum DuoLayout {
+    static let cameraW: CGFloat = 60
+    static let statusW: CGFloat = 124
+}
+
 struct TopZone<Content: View>: View {
     let content: () -> Content
     @Environment(\.cameraGuard) private var cameraGuard
@@ -74,7 +80,7 @@ struct TopZone<Content: View>: View {
     var body: some View {
         VStack(spacing: 0) { content() }
             .padding(.trailing, cameraGuard)
-            .frame(maxWidth: .infinity, minHeight: cameraGuard > 0 ? max(0, 172 - Presenter.windowInsets().top) : 0, alignment: .top)
+            .frame(maxWidth: .infinity, minHeight: cameraGuard > DuoLayout.cameraW ? max(0, 172 - Presenter.windowInsets().top) : (cameraGuard > 0 ? max(0, 96 - Presenter.windowInsets().top) : 0), alignment: .top)
     }
 }
 
@@ -123,7 +129,7 @@ struct FullBleed<Content: View>: View {
     var body: some View {
         GeometryReader { geo in
             let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
-            let guardW: CGFloat = wide ? 124 : 0
+            let guardW: CGFloat = wide ? DuoLayout.cameraW : 0
             let insets = Presenter.windowInsets()
             ZStack {
                 Theme.bg
@@ -137,6 +143,7 @@ struct FullBleed<Content: View>: View {
         }
         .ignoresSafeArea(.all, edges: .all)
         .background(Theme.bg.ignoresSafeArea())
+        .statusBarHidden(true)
         .tint(Theme.blue)
     }
 }
