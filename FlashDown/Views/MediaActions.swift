@@ -38,14 +38,33 @@ enum MediaActions {
         tab.requestHeaders(for: u) { headers in
             Task { @MainActor in
                 do {
-                    let list = try await HLS.variants(url: u, headers: headers)
-                    do {
-                        let best = list.mostEfficient
-                        DownloadManager.shared.addHLS(url: best?.url ?? u, headers: headers, name: name)
-                        let note = (best != nil && list.count > 1) ? "Downloading best quality, smallest size (\(best!.label))" : "Downloading with FlashDown"
-                        app.show(note, actionTitle: "View") { app.openDownloads() }
-                        started()
+                    // Players start on a low-quality copy and climb. Look at every stream the page loaded and take the best one.
+                    var target = u
+                    var label: String?
+                    var best: (url: URL, height: Int, bw: Int)?
+                    var others: [URL] = []
+                    for item in tab.media where item.kind == .hls {
+                        guard let iu = URL(string: item.url) else { continue }
+                        let list = (try? await HLS.variants(url: iu, headers: headers)) ?? []
+                        if let v = list.mostEfficient {
+                            if best == nil || (v.height, v.bandwidth) > (best!.height, best!.bw) { best = (v.url, v.height, v.bandwidth); label = v.label }
+                        } else {
+                            others.append(iu)
+                        }
                     }
+                    if let b = best {
+                        target = b.url
+                    } else if !others.isEmpty {
+                        func q(_ x: URL) -> Int {
+                            let m = x.absoluteString.range(of: "(2160|1440|1080|720|576|540|480|360|240)", options: .regularExpression)
+                            return m.flatMap { Int(x.absoluteString[$0]) } ?? 0
+                        }
+                        target = others.max { q($0) < q($1) } ?? u
+                        if q(target) == 0 { target = others.last ?? u }
+                    }
+                    DownloadManager.shared.addHLS(url: target, headers: headers, name: name)
+                    app.show(label.map { "Downloading best quality (\($0))" } ?? "Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
+                    started()
                 } catch {
                     app.show("Couldn't read that video stream.")
                 }
