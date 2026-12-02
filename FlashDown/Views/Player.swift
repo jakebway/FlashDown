@@ -466,3 +466,54 @@ struct VideosView: View {
         entries = found.sorted { $0.date > $1.date }
     }
 }
+
+
+/// A small Download button laid over a full-screen video player (ours or the web page's), fading after a few seconds.
+@MainActor
+enum DownloadOverlay {
+    private static let tag = 7788
+
+    static func attach(to host: UIViewController, action: @escaping () -> Void) {
+        let view = host.view!
+        if view.viewWithTag(tag) != nil { return }
+        let b = UIButton(type: .system)
+        b.tag = tag
+        var cfg = UIButton.Configuration.filled()
+        cfg.image = UIImage(systemName: "arrow.down.circle.fill")
+        cfg.title = "Download"
+        cfg.imagePadding = 6
+        cfg.cornerStyle = .capsule
+        cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
+        cfg.baseForegroundColor = .white
+        b.configuration = cfg
+        b.addAction(UIAction { _ in action() }, for: .touchUpInside)
+        b.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(b)
+        NSLayoutConstraint.activate([
+            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 80),
+            b.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20)
+        ])
+        let helper = Fader(button: b)
+        let tap = UITapGestureRecognizer(target: helper, action: #selector(Fader.reveal))
+        tap.cancelsTouchesInView = false
+        tap.delegate = helper
+        view.addGestureRecognizer(tap)
+        objc_setAssociatedObject(b, &Fader.key, helper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        helper.reveal()
+    }
+
+    final class Fader: NSObject, UIGestureRecognizerDelegate {
+        nonisolated(unsafe) static var key = 0
+        weak var button: UIButton?
+        private var work: DispatchWorkItem?
+        init(button: UIButton) { self.button = button }
+        @objc func reveal() {
+            button?.alpha = 1
+            work?.cancel()
+            let w = DispatchWorkItem { [weak self] in UIView.animate(withDuration: 0.3) { self?.button?.alpha = 0 } }
+            work = w
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
+        }
+        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
+    }
+}

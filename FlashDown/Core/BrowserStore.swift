@@ -195,6 +195,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var pressed: [MediaItem]?
     /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
     @Published var chromeHidden = false
+    private var fullscreenObserver: NSKeyValueObservation?
     private var travel: CGFloat = 0
     private var lastOffset: CGFloat = 0
     private var lastToggle = Date.distantPast
@@ -365,6 +366,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         webView = FullBleedWebView(frame: .zero, configuration: cfg)
         super.init()
         mediaHandler.tab = self
+        // When the page's own video goes full screen, add a Download button to that player.
+        fullscreenObserver = webView.observe(\.fullscreenState, options: [.new]) { [weak self] wv, _ in
+            let inFS = wv.fullscreenState == .inFullscreen
+            Task { @MainActor in
+                guard let self = self, inFS else { return }
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                guard let host = Presenter.top(), !(host is FDPlayerViewController) else { return }
+                DownloadOverlay.attach(to: host) { [weak self] in self?.downloadCurrentVideo() }
+            }
+        }
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.allowsBackForwardNavigationGestures = true
@@ -547,6 +558,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         } else {
             pressed = list
         }
+    }
+
+    /// Saves the video the page is playing at the best quality it offers.
+    func downloadCurrentVideo() {
+        let pick = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video })
+        guard let m = pick else {
+            AppState.shared.show("No downloadable video found yet.")
+            return
+        }
+        MediaActions.download(m, tab: self, app: AppState.shared, choose: { _ in }, started: { })
     }
 
     /// Stops any video playing inside the page (it would otherwise pop back up full screen when the phone turns).
