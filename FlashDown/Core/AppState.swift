@@ -18,6 +18,7 @@ final class AppState: ObservableObject {
     @Published var toast: Toast?
     /// The video player currently on screen (or in Picture in Picture), kept alive here.
     var activePlayer: AVPlayerViewController?
+    var activeStream: StreamPlayerViewController?
     @Published var clipboardOffer = false
     private var lastPasteboardChange = UIPasteboard.general.changeCount
 

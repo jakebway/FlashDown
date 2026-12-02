@@ -115,22 +115,7 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
     }
 
     /// Saves the video being streamed (best quality) into Downloads.
-    func download() {
-        let url = item.url, headers = item.headers, name = item.title
-        guard !url.isFileURL else { return }
-        Task { @MainActor in
-            let app = AppState.shared
-            if url.absoluteString.lowercased().contains(".m3u8") {
-                let list = (try? await HLS.variants(url: url, headers: headers)) ?? []
-                let best = list.mostEfficient
-                _ = DownloadManager.shared.addHLS(url: best?.url ?? url, headers: headers, name: name)
-                app.show(best.map { "Downloading \($0.label)" } ?? "Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
-            } else {
-                _ = DownloadManager.shared.add(url: url, headers: headers, name: name + "." + (url.pathExtension.isEmpty ? "mp4" : url.pathExtension))
-                app.show("Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
-            }
-        }
-    }
+    func download() { AppState.shared.downloadStream(url: item.url, headers: item.headers, name: item.title) }
 
     func save() { if let t = player?.currentTime().seconds { remember(t) } }
 
@@ -185,9 +170,32 @@ final class FDPlayerViewController: AVPlayerViewController {
 }
 
 extension AppState {
-    func play(_ url: URL, title: String, headers: [String: String] = [:]) {
+    /// Saves a streamed video (best quality) into Downloads.
+    func downloadStream(url: URL, headers: [String: String], name: String) {
+        guard !url.isFileURL else { return }
+        Task { @MainActor in
+            if url.absoluteString.lowercased().contains(".m3u8") {
+                let list = (try? await HLS.variants(url: url, headers: headers)) ?? []
+                let best = list.mostEfficient
+                _ = DownloadManager.shared.addHLS(url: best?.url ?? url, headers: headers, name: name)
+                show(best.map { "Downloading \($0.label)" } ?? "Downloading with FlashDown", actionTitle: "View") { self.openDownloads() }
+            } else {
+                _ = DownloadManager.shared.add(url: url, headers: headers, name: name + "." + (url.pathExtension.isEmpty ? "mp4" : url.pathExtension))
+                show("Downloading with FlashDown", actionTitle: "View") { self.openDownloads() }
+            }
+        }
+    }
+
+    func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {
         guard let top = Presenter.top() else { return }
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }
+        if !url.isFileURL {
+            if activeStream != nil { return }
+            let vc = StreamPlayerViewController(url: url, headers: headers, title: title, start: start)
+            activeStream = vc
+            top.present(vc, animated: true)
+            return
+        }
         let session = PlayerSession(item: PlayerItem(url: url, title: title, headers: headers))
         let vc = FDPlayerViewController()
         vc.session = session

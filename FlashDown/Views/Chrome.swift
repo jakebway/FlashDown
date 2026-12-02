@@ -113,3 +113,30 @@ struct GlassSearchField: View {
         .padding(.horizontal, 14).padding(.bottom, 6)
     }
 }
+
+
+/// A full-bleed screen that works around the camera and status widget, like Downloads and Videos.
+struct FullBleed<Content: View>: View {
+    let content: () -> Content
+    init(@ViewBuilder content: @escaping () -> Content) { self.content = content }
+
+    var body: some View {
+        GeometryReader { geo in
+            let wide = UIDevice.current.userInterfaceIdiom == .phone && geo.size.width / max(geo.size.height, 1) > 0.6
+            let guardW: CGFloat = wide ? 124 : 0
+            let insets = Presenter.windowInsets()
+            ZStack {
+                Theme.bg
+                content()
+                    .padding(.top, insets.top)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+            .environment(\.cameraGuard, guardW)
+            .environment(\.bottomInset, insets.bottom)
+            .frame(width: geo.size.width, height: geo.size.height, alignment: .top)
+        }
+        .ignoresSafeArea(.all, edges: .all)
+        .background(Theme.bg.ignoresSafeArea())
+        .tint(Theme.blue)
+    }
+}

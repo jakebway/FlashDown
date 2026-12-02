@@ -87,7 +87,7 @@ struct BrowserScreen: View {
                     let full = max(140, geo.size.width - 12 - right)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, geo.size.width - 24) : full)
+                        AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, geo.size.width - 24) : full, onTabs: { showTabs = true })
                         Spacer(minLength: 0)
                     }
                     .padding(.leading, 12).padding(.trailing, hidden ? 12 : right)
@@ -125,8 +125,8 @@ struct BrowserScreen: View {
                 keyboard = max(0, UIScreen.main.bounds.height - end.origin.y)
             }
         }
-        .sheet(isPresented: $showTabs) { TabsView() }
-        .sheet(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
+        .fullScreenCover(isPresented: $showTabs) { TabsView() }
+        .fullScreenCover(isPresented: $showLibrary) { LibrarySheet(tab: tab) }
         .sheet(item: $share) { item in ShareSheet(items: item.items) }
         .confirmationDialog("Video on this page", isPresented: Binding(get: { tab.pressed != nil }, set: { if !$0 { tab.pressed = nil } }),
                             titleVisibility: .visible) {
@@ -268,9 +268,22 @@ struct AddressBar: View {
     @ObservedObject var tab: BrowserTab
     var compact = false
     var width: CGFloat? = nil
+    var onTabs: () -> Void = {}
+    @EnvironmentObject var store: BrowserStore
+    @State private var dragX: CGFloat = 0
     @State private var text = ""
     @FocusState private var focused: Bool
     @Environment(\.cameraGuard) private var cameraGuard
+
+    private func swipeTab(_ dir: Int) {
+        let idx = store.tabs.firstIndex(where: { $0.id == store.currentID }) ?? 0
+        let next = idx + dir
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.easeOut(duration: 0.2)) {
+            if next >= 0 && next < store.tabs.count { store.select(store.tabs[next]) }
+            else if dir > 0 { _ = store.newTab() }
+        }
+    }
 
     private var display: String {
         guard let u = tab.url, u.scheme?.hasPrefix("http") == true else { return "" }
@@ -313,6 +326,27 @@ struct AddressBar: View {
         .overlay {
             if compact { Color.clear.contentShape(Capsule()).onTapGesture { tab.setChrome(hidden: false) } }
         }
+        // Safari's gestures on the address bar: swipe sideways to change tab (past the last one opens a new tab),
+        // swipe up to see all the tabs.
+        .offset(x: dragX)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 24)
+                .onChanged { v in
+                    guard !compact, !focused, abs(v.translation.width) > abs(v.translation.height) else { return }
+                    dragX = v.translation.width * 0.35
+                }
+                .onEnded { v in
+                    withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) { dragX = 0 }
+                    guard !compact, !focused else { return }
+                    let dx = v.translation.width, dy = v.translation.height
+                    if abs(dx) > abs(dy), abs(dx) > 50 {
+                        swipeTab(dx < 0 ? 1 : -1)
+                    } else if dy < -40, abs(dy) > abs(dx) {
+                        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                        onTabs()
+                    }
+                }
+        )
         .onAppear { text = display }
         .onChange(of: tab.url) { _, _ in if !focused { text = display } }
         .onChange(of: tab.id) { _, _ in text = display }
@@ -337,7 +371,27 @@ struct TabsView: View {
     private let columns = [GridItem(.adaptive(minimum: 160), spacing: 14)]
 
     var body: some View {
-        NavigationStack {
+        FullBleed { TabsContent(dismiss: { dismiss() }, columns: columns) }
+    }
+}
+
+private struct TabsContent: View {
+    @EnvironmentObject var store: BrowserStore
+    @Environment(\.bottomInset) private var bottomInset
+    let dismiss: () -> Void
+    let columns: [GridItem]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            TopZone {
+                ScreenHeader(title: "\(store.tabs.count) Tabs", onBack: dismiss) {
+                    Menu {
+                        Button { store.newTab(privateMode: true); dismiss() } label: { Label("New Private Tab", systemImage: "eyeglasses") }
+                        Button(role: .destructive) { store.closeAll(); dismiss() } label: { Label("Close All Tabs", systemImage: "xmark.square") }
+                    } label: { GlassIcon(name: "ellipsis") }
+                    GlassIconButton("plus") { store.newTab(); dismiss() }
+                }
+            }
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 14) {
                     ForEach(store.tabs) { tab in
@@ -346,24 +400,9 @@ struct TabsView: View {
                     }
                 }
                 .padding(14)
-            }
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("\(store.tabs.count) Tabs")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Button { store.newTab(privateMode: true); dismiss() } label: { Label("New Private Tab", systemImage: "eyeglasses") }
-                        Button(role: .destructive) { store.closeAll(); dismiss() } label: { Label("Close All Tabs", systemImage: "xmark.square") }
-                    } label: { Image(systemName: "ellipsis.circle") }
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
-                ToolbarItem(placement: .bottomBar) {
-                    Button { store.newTab(); dismiss() } label: { Label("New Tab", systemImage: "plus") }
-                }
+                .padding(.bottom, bottomInset + 20)
             }
         }
-        .presentationDetents([.large])
     }
 }
 
@@ -404,44 +443,45 @@ struct TabCard: View {
 
 struct LibrarySheet: View {
     @ObservedObject var tab: BrowserTab
-    @EnvironmentObject var store: BrowserStore
     @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        FullBleed { LibraryContent(tab: tab, dismiss: { dismiss() }) }
+    }
+}
+
+private struct LibraryContent: View {
+    @ObservedObject var tab: BrowserTab
+    @EnvironmentObject var store: BrowserStore
+    @Environment(\.bottomInset) private var bottomInset
+    let dismiss: () -> Void
     @State private var mode = 0
 
     var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                Picker("", selection: $mode) {
-                    Text("Bookmarks").tag(0)
-                    Text("History").tag(1)
+        VStack(spacing: 0) {
+            TopZone {
+                ScreenHeader(title: mode == 0 ? "Bookmarks" : "History", onBack: dismiss) {
+                    if mode == 1 && !store.history.isEmpty { GlassIconButton("trash") { store.clearHistory() } }
                 }
-                .pickerStyle(.segmented)
-                .padding(12)
-                List {
-                    if mode == 0 {
-                        ForEach(store.bookmarks) { b in
-                            row(b.title, b.url)
-                        }
+                HStack(spacing: 8) {
+                    FilterChip(title: "Bookmarks", selected: mode == 0) { mode = 0 }
+                    FilterChip(title: "History", selected: mode == 1) { mode = 1 }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 14).padding(.bottom, 8)
+            }
+            List {
+                if mode == 0 {
+                    ForEach(store.bookmarks) { b in row(b.title, b.url) }
                         .onDelete { store.bookmarks.remove(atOffsets: $0) }
-                    } else {
-                        ForEach(store.history) { h in
-                            row(h.title, h.url)
-                        }
+                } else {
+                    ForEach(store.history) { h in row(h.title, h.url) }
                         .onDelete { store.history.remove(atOffsets: $0) }
-                    }
                 }
-                .listStyle(.plain)
-                .scrollContentBackground(.hidden)
+                Color.clear.frame(height: bottomInset + 20).listRowBackground(Color.clear).listRowSeparator(.hidden)
             }
-            .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle(mode == 0 ? "Bookmarks" : "History")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if mode == 1 && !store.history.isEmpty { Button("Clear", role: .destructive) { store.clearHistory() } }
-                }
-                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() }.fontWeight(.semibold) }
-            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
         }
     }
 

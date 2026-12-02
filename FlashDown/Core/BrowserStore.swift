@@ -163,7 +163,7 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
-        if let fs = body["fs"] as? Bool { if fs { tab?.videoWentFullscreen() } else { DownloadOverlay.removeAll() }; return }
+        if let fs = body["fs"] as? Bool { if fs { tab?.videoWentFullscreen(time: (body["t"] as? Double) ?? 0) } else { DownloadOverlay.removeAll() }; return }
         guard let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
             tab?.videoPressed(url: u, sources: (body["sources"] as? [[String: Any]]) ?? [])
@@ -318,7 +318,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           try {
             var v = ev.target, m = (v && v.webkitPresentationMode) || '';
             if (t === 'webkitbeginfullscreen' || m === 'fullscreen' || document.fullscreenElement || document.webkitFullscreenElement) {
-              window.webkit.messageHandlers.fdMedia.postMessage({fs: true});
+              var vv = (v && v.tagName === 'VIDEO') ? v : document.querySelector('video');
+              window.webkit.messageHandlers.fdMedia.postMessage({fs: true, t: vv ? (vv.currentTime || 0) : 0});
             }
           } catch (e) {}
         }, true);
@@ -596,7 +597,17 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     /// The page's video just went full screen: put a Download button on whatever player appeared.
-    func videoWentFullscreen() {
+    func videoWentFullscreen(time: Double = 0) {
+        // Use FlashDown's own player (it has the Download button in its controls) whenever we know the video's address.
+        if AppState.shared.activeStream == nil,
+           let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }),
+           let u = URL(string: m.url) {
+            webView.closeAllMediaPresentations { }
+            requestHeaders(for: u) { headers in
+                Task { @MainActor in AppState.shared.play(u, title: MediaActions.title(m), headers: headers, start: time) }
+            }
+            return
+        }
         for delay in [0.4, 1.0, 2.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
