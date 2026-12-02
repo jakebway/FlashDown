@@ -490,9 +490,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     func videoPressed(url: String) {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         if !url.isEmpty { addMedia(url: url, contentType: "video/*") }
-        var list: [MediaItem] = []
-        if let m = media.first(where: { $0.url == url }) { list.append(m) }
-        for m in media.reversed() where list.count < 3 && !list.contains(where: { $0.url == m.url }) { list.append(m) }
+        // One clear choice: the video that was held, else the stream, else the newest file.
+        var pick: MediaItem?
+        if let m = media.first(where: { $0.url == url }) { pick = m }
+        else if let h = media.first(where: { $0.kind == .hls }) { pick = h }
+        else { pick = media.last(where: { $0.kind == .video }) ?? media.last }
+        let list = pick.map { [$0] } ?? []
         if list.isEmpty {
             AppState.shared.show("No downloadable video found yet. Press play first, then hold the video again.")
         } else {
@@ -525,6 +528,10 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         guard !media.contains(where: { $0.url == url }), media.count < 80 else { return }
         let path = (url.lowercased().split(separator: "?").first.map(String.init) ?? url.lowercased())
         let ct = contentType.lowercased()
+        // Only things iOS can actually play: no .ts pieces, WebM, MKV, FLV, Ogg and the like.
+        let unplayable: Set<String> = ["webm", "mkv", "ts", "m2ts", "flv", "avi", "wmv", "ogg", "oga", "opus", "3gp", "m4s"]
+        if unplayable.contains((path as NSString).pathExtension) { return }
+        if ["webm", "matroska", "mp2t", "x-flv", "ogg", "x-msvideo"].contains(where: { ct.contains($0) }) { return }
         var kind: MediaItem.Kind = .video
         if path.hasSuffix(".m3u8") || ct.contains("mpegurl") {
             kind = .hls
