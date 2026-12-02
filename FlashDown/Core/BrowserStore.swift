@@ -427,8 +427,21 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           // Many players only create their <video> after the first tap. A tap on a player (or anywhere in an embedded
           // player frame) while nothing plays is a play press: open our player now and mute whatever the page starts.
           var playing = allVideos(document, []).some(function(m) { return !m.paused && !m.ended; });
-          var hit = ev.target && ev.target.closest ? ev.target.closest('[class*=player i],[class*=video i],[id*=player i],[id*=video i],[class*=jw-],[class*=vjs-],[class*=plyr]') : null;
-          if (!playing && (window !== window.top || hit) && !window.__fdLazy) {
+          var tg = ev.target, ok = false;
+          try {
+            var isLink = tg && tg.closest && tg.closest('a[href],button[type=submit],input,select,textarea,[role=link]');
+            if (!isLink) {
+              if (window !== window.top) {
+                // An embedded player frame: big, widescreen, and the tap is on the picture itself (not a banner or ad box).
+                var w = window.innerWidth, h = window.innerHeight, ar = w / Math.max(h, 1);
+                ok = w >= 300 && h >= 170 && ar > 1.4 && ar < 2.3;
+              } else if (tg && tg.closest) {
+                var pb = tg.closest('[class*=play i],[class*=vjs-big],[class*=jw-display],[class*=plyr__control--overlaid]');
+                if (pb) { var br = (pb.closest('[class*=player i],[class*=video i]') || pb).getBoundingClientRect(); ok = br.width >= 280 && br.height >= 150; }
+              }
+            }
+          } catch (e) {}
+          if (!playing && ok && !window.__fdLazy) {
             dbg('tap: no video yet, opening anyway (' + (window !== window.top ? 'frame' : 'player') + ')');
             window.__fdLazy = true; setTimeout(function() { window.__fdLazy = false; }, 5000);
             var n = 0, mt = setInterval(function() {
