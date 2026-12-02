@@ -29,6 +29,8 @@ final class SegmentedDownloader {
     private var chunks: [Chunk] = []
     private var tries: [Int] = []
     private var queue: [Int] = []
+    /// Pieces a connection is working on right now, so an idle connection can take over the back half of the slowest one.
+    private var inflight: Set<Int> = []
     private var finishedChunks = 0
     private var received: Int64 = 0
     private var fd: Int32 = -1
@@ -56,7 +58,7 @@ final class SegmentedDownloader {
             chunks = resume
         } else {
             // Bigger pieces for bigger files (fewer requests), but never so big that the tail gets long.
-            let size = max(Int64(1_000_000), min(Int64(6_000_000), total / Int64(max(8, connections * 3))))
+            let size = max(Int64(1_000_000), min(Int64(4_000_000), total / Int64(max(8, connections * 3))))
             var offset: Int64 = 0
             while offset < total {
                 let end = min(offset + size - 1, total - 1)
@@ -155,8 +157,28 @@ final class SegmentedDownloader {
 
     fileprivate func take() -> Int? {
         lock.lock(); defer { lock.unlock() }
-        if ended || queue.isEmpty { return nil }
-        return queue.removeFirst()
+        if ended { return nil }
+        if !queue.isEmpty {
+            let i = queue.removeFirst()
+            inflight.insert(i)
+            return i
+        }
+        // Endgame: nothing is waiting, but some piece is still being pulled slowly. Split the one with the most left
+        // and take its back half, so every connection finishes at the same moment (no slow tail).
+        var best = -1
+        var most: Int64 = 0
+        for i in inflight {
+            let left = chunks[i].length - chunks[i].done
+            if left > most { most = left; best = i }
+        }
+        guard best >= 0, most >= 400_000 else { return nil }
+        let mid = chunks[best].start + chunks[best].done + (most / 2)
+        let stolen = Chunk(start: mid, end: chunks[best].end)
+        chunks[best].end = mid - 1
+        chunks.append(stolen)
+        tries.append(0)
+        inflight.insert(chunks.count - 1)
+        return chunks.count - 1
     }
 
     fileprivate func request(for index: Int) -> URLRequest {
@@ -190,16 +212,21 @@ final class SegmentedDownloader {
         }
     }
 
-    fileprivate func write(_ data: Data, chunk index: Int) {
+    /// Returns false when this connection should stop: its piece is complete (or was shortened by a helper).
+    @discardableResult
+    fileprivate func write(_ data: Data, chunk index: Int) -> Bool {
         lock.lock()
-        if ended || fd < 0 { lock.unlock(); return }
+        if ended || fd < 0 { lock.unlock(); return false }
+        let allowed = chunks[index].length - chunks[index].done
+        if allowed <= 0 { lock.unlock(); return false }
+        let data = Int64(data.count) > allowed ? data.prefix(Int(allowed)) : data
         let at = chunks[index].start + chunks[index].done
         let f = fd
         lock.unlock()
-        // A piece belongs to one connection at a time, so writing outside the lock is safe.
+        // A piece belongs to one connection at a time (its end can only shrink), so writing outside the lock is safe.
         if !writeAll(data, at: at, fd: f) {
             finish(URLError(.cannotWriteToFile))
-            return
+            return false
         }
         lock.lock()
         chunks[index].done += Int64(data.count)
@@ -209,14 +236,17 @@ final class SegmentedDownloader {
         let report = now.timeIntervalSince(lastReport) > 0.25
         if report { lastReport = now }
         let bytes = received
+        let more = chunks[index].done < chunks[index].length
         lock.unlock()
         if report { onProgress?(bytes) }
+        return more
     }
 
     /// A connection ended. Returns true if it should carry on with the next piece.
     fileprivate func chunkEnded(_ index: Int, error: Error?) -> Bool {
         lock.lock()
         if ended { lock.unlock(); return false }
+        inflight.remove(index)
         if chunks[index].done >= chunks[index].length {
             finishedChunks += 1
             let all = finishedChunks == chunks.count
@@ -268,6 +298,8 @@ final class SegmentedDownloader {
         private var got: Int64 = 0
         private var lastGot: Int64 = 0
         private var slowTicks = 0
+        /// Set when this piece is complete (or was shortened by a helper) and we cut the connection ourselves.
+        private var finishedByUs = false
         private var stalls: [Int: Int] = [:]
         private var watchdog: DispatchSourceTimer?
 
@@ -308,6 +340,7 @@ final class SegmentedDownloader {
                 return
             }
             chunk = index
+            finishedByUs = false
             slowTicks = 0
             lastGot = got
             let t = session.dataTask(with: owner.request(for: index))
@@ -333,11 +366,12 @@ final class SegmentedDownloader {
 
         func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
             got += Int64(data.count)
-            owner?.write(data, chunk: chunk)
+            if owner?.write(data, chunk: chunk) == false { finishedByUs = true; dataTask.cancel() }
         }
 
         func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
             guard !stopped, let owner = owner else { return }
+            let error = finishedByUs ? nil : error
             if owner.chunkEnded(chunk, error: error) {
                 if error != nil {
                     DispatchQueue.global().asyncAfter(deadline: .now() + 0.4) { [weak self] in self?.next() }
