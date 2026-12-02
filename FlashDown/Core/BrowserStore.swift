@@ -275,6 +275,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     private var fullscreenObserver: NSKeyValueObservation?
     /// When the person last touched a video (or an ad laid over one). Choosing a video must never leave the site.
     var videoTapAt = Date.distantPast
+    /// True while the page's media is held paused for our player. Cleared whenever our player is not up.
+    var mediaSuspended = false
     private var travel: CGFloat = 0
     private var lastOffset: CGFloat = 0
     private var lastToggle = Date.distantPast
@@ -615,7 +617,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         lastToggle = Date()
     }
 
-    @objc private func touched(_ g: UIGestureRecognizer) { if g.state == .began { lastTouch = Date() } }
+    @objc private func touched(_ g: UIGestureRecognizer) {
+        guard g.state == .began else { return }
+        lastTouch = Date()
+        // Any new touch means the person is back on the page: never leave its videos frozen.
+        if mediaSuspended && AppState.shared.activeStream == nil { setMediaSuspended(false) }
+    }
     @objc private func pulled(_ r: UIRefreshControl) { webView.reload() }
 
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
@@ -748,6 +755,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     func openInPlayer(src: String, time: Double, sources: [[String: Any]]) {
         if AppState.shared.activeStream != nil { return }
         pauseMedia()
+        // Failsafe: if our player never comes up, the page must not stay frozen.
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 12_000_000_000)
+            if let self, self.mediaSuspended, AppState.shared.activeStream == nil { self.setMediaSuspended(false) }
+        }
         Task { @MainActor in
             let offered = sources.compactMap { d -> (String, Int)? in
                 guard let u = d["url"] as? String, !u.isEmpty else { return nil }
@@ -871,6 +883,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// On: nothing in the page plays or goes full screen. Off: the page is back to normal.
     func setMediaSuspended(_ on: Bool) {
+        mediaSuspended = on
         if on { webView.pauseAllMediaPlayback { } }
         webView.setAllMediaPlaybackSuspended(on) { }
         webView.evaluateJavaScript("window.postMessage('\(on ? "__fdMedia:off" : "__fdMedia:on")','*')", completionHandler: nil)
@@ -1045,6 +1058,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        if mediaSuspended && AppState.shared.activeStream == nil { setMediaSuspended(false) }
         setChrome(hidden: false)
         media.removeAll()
     }
