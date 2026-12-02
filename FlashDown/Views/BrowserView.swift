@@ -87,10 +87,10 @@ struct BrowserScreen: View {
                     let full = max(140, geo.size.width - 12 - right)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
-                        AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, full) : full)
+                        AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, geo.size.width - 24) : full)
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 12).padding(.trailing, right)
+                    .padding(.leading, 12).padding(.trailing, hidden ? 12 : right)
                     .padding(.top, hidden ? max(4, (topInset - 24) / 2) : max(5, (topInset - 40) / 2))
                 }
                 .frame(height: band)

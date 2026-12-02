@@ -344,6 +344,11 @@ struct VideosView: View {
     }
 
     private func delete(_ e: VideoEntry) {
+        // Delete it everywhere: the matching entry in Downloads goes too.
+        let path = e.url.resolvingSymlinksInPath().path
+        for item in dm.items where item.fileURL?.resolvingSymlinksInPath().path == path {
+            dm.remove(item.id, deleteFile: true)
+        }
         try? FileManager.default.removeItem(at: e.url)
         Media.setPosition(e.url, 0)
         reload()
