@@ -389,7 +389,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             // Some players hide the <video> itself (0x0) and draw it inside a big player box: that box counts.
             var box = v.closest ? v.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-]') : null;
             var br = box ? box.getBoundingClientRect() : null;
-            if (!br || br.width < 280 || br.height < 150) { dbg(why + ': skipped (small) ' + desc(v)); return false; }
+            var hiddenMain = r.width === 0 && r.height === 0 && !(v.muted && v.loop) && recentTap(8000) && ((v.duration || 0) >= 30 || v.querySelectorAll('source').length > 0);
+            if (!hiddenMain && (!br || br.width < 280 || br.height < 150)) { dbg(why + ': skipped (small) ' + desc(v)); return false; }
           }
           dbg(why + ': opening ' + desc(v));
           v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
