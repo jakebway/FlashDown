@@ -6,6 +6,22 @@ struct HLSVariant: Identifiable {
     var url: URL
     var label: String
     var bandwidth: Int
+    var height: Int = 0
+    var codecs: String = ""
+}
+
+extension Array where Element == HLSVariant {
+    /// Best picture for the least storage: tallest resolution, then the smallest bitrate at that height.
+    /// H.264 is preferred so the result is always playable and convertible.
+    var mostEfficient: HLSVariant? {
+        let playable = filter { v in
+            let c = v.codecs.lowercased()
+            return c.isEmpty || c.contains("avc1") || c.contains("mp4a") && !c.contains("hvc1") && !c.contains("hev1") && !c.contains("av01")
+        }
+        let pool = playable.isEmpty ? self : playable
+        guard let top = pool.map({ $0.height }).max() else { return nil }
+        return pool.filter { $0.height == top }.min { ($0.bandwidth == 0 ? Int.max : $0.bandwidth) < ($1.bandwidth == 0 ? Int.max : $1.bandwidth) }
+    }
 }
 
 enum HLSError: Error, LocalizedError {
@@ -79,9 +95,10 @@ enum HLS {
                     seen.insert(u.absoluteString)
                     let bw = Int(attrs["BANDWIDTH"] ?? "") ?? 0
                     var parts: [String] = []
-                    if let res = attrs["RESOLUTION"], let h = res.split(separator: "x").last { parts.append("\(h)p") }
+                    var height = 0
+                    if let res = attrs["RESOLUTION"], let h = res.split(separator: "x").last { parts.append("\(h)p"); height = Int(h) ?? 0 }
                     if bw > 0 { parts.append(String(format: "%.1f Mbps", Double(bw) / 1_000_000)) }
-                    found.append(HLSVariant(url: u, label: parts.isEmpty ? "Stream" : parts.joined(separator: " · "), bandwidth: bw))
+                    found.append(HLSVariant(url: u, label: parts.isEmpty ? "Stream" : parts.joined(separator: " · "), bandwidth: bw, height: height, codecs: attrs["CODECS"] ?? ""))
                 }
                 i = j
             }

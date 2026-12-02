@@ -39,11 +39,11 @@ enum MediaActions {
             Task { @MainActor in
                 do {
                     let list = try await HLS.variants(url: u, headers: headers)
-                    if list.count > 1 {
-                        choose(VariantChoice(title: name, headers: headers, variants: list))
-                    } else {
-                        DownloadManager.shared.addHLS(url: list.first?.url ?? u, headers: headers, name: name)
-                        app.show("Downloading with FlashDown", actionTitle: "View") { app.openDownloads() }
+                    do {
+                        let best = list.mostEfficient
+                        DownloadManager.shared.addHLS(url: best?.url ?? u, headers: headers, name: name)
+                        let note = (best != nil && list.count > 1) ? "Downloading best quality, smallest size (\(best!.label))" : "Downloading with FlashDown"
+                        app.show(note, actionTitle: "View") { app.openDownloads() }
                         started()
                     }
                 } catch {
