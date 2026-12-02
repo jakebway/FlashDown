@@ -19,6 +19,8 @@ extension Array where Element == HLSVariant {
             return c.isEmpty || c.contains("avc1") || c.contains("mp4a") && !c.contains("hvc1") && !c.contains("hev1") && !c.contains("av01")
         }
         let pool = playable.isEmpty ? self : playable
+        // Without RESOLUTION tags, fall back to the highest bitrate (never the lowest).
+        if pool.allSatisfy({ $0.height == 0 }) { return pool.max { $0.bandwidth < $1.bandwidth } }
         guard let top = pool.map({ $0.height }).max() else { return nil }
         return pool.filter { $0.height == top }.min { ($0.bandwidth == 0 ? Int.max : $0.bandwidth) < ($1.bandwidth == 0 ? Int.max : $1.bandwidth) }
     }
