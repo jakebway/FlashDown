@@ -11,7 +11,7 @@ struct HLSVariant: Identifiable {
 }
 
 extension Array where Element == HLSVariant {
-    /// Best picture for the least storage: tallest resolution, then the smallest bitrate at that height.
+    /// Best picture for the least storage: tallest resolution, then the highest bitrate at that height (lower-bitrate twins look visibly softer).
     /// H.264 is preferred so the result is always playable and convertible.
     var mostEfficient: HLSVariant? {
         let playable = filter { v in
@@ -22,7 +22,7 @@ extension Array where Element == HLSVariant {
         // Without RESOLUTION tags, fall back to the highest bitrate (never the lowest).
         if pool.allSatisfy({ $0.height == 0 }) { return pool.max { $0.bandwidth < $1.bandwidth } }
         guard let top = pool.map({ $0.height }).max() else { return nil }
-        return pool.filter { $0.height == top }.min { ($0.bandwidth == 0 ? Int.max : $0.bandwidth) < ($1.bandwidth == 0 ? Int.max : $1.bandwidth) }
+        return pool.filter { $0.height == top }.max { $0.bandwidth < $1.bandwidth }
     }
 }
 
