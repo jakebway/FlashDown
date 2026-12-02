@@ -73,8 +73,8 @@ struct BrowserScreen: View {
     /// Space to leave at the right of the address bar for the Duo's clock/status widget. The unfolded screen is wide
     /// even when held upright, so go by width as well as by orientation.
     private func statusClear(width: CGFloat) -> CGFloat {
-        if cameraGuard > 0 { return 158 }
-        return UIDevice.current.userInterfaceIdiom == .phone && width > 500 ? 158 : 12
+        if cameraGuard > 0 { return 130 }
+        return UIDevice.current.userInterfaceIdiom == .phone && width > 500 ? 130 : 12
     }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
 
@@ -129,6 +129,9 @@ struct BrowserScreen: View {
             }
         }
         .animation(.easeOut(duration: 0.14), value: hidden)
+        // The clock / status widget tucks away together with the bars (into the camera on the cover screen,
+        // off the edge when unfolded), and comes back with them.
+        .statusBarHidden(hidden)
         // The keyboard floats over the page instead of resizing the layout, so the find bar rides on top of it.
         .overlay(alignment: .bottom) {
             if finding { findBar.padding(.bottom, keyboard > 0 ? keyboard : 60 + bottomInset) }
