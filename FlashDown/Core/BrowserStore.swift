@@ -741,7 +741,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             @MainActor func pick() -> URL? {
                 if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
                 if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { return u }
-                if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { return URL(string: m.url) }
+                // The newest stream the page asked for is the one it is playing now (older ones are earlier videos or ads).
+                if let m = media.last(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { return URL(string: m.url) }
                 return nil
             }
             // Give the page's stream request a moment to show up, and keep looking for a few seconds if it has not yet.
@@ -763,6 +764,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                       if(!done){var f=v.webkitEnterFullscreen||v.webkitEnterFullScreen;if(f){f.call(v);done=true;}}
                     }catch(e){}})})()
                     """, completionHandler: nil)
+                AppState.shared.show("No stream address found for this video, so the page is playing it.")
                 return
             }
             requestHeaders(for: first) { headers in
