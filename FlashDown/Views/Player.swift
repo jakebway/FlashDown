@@ -446,10 +446,24 @@ enum DownloadOverlay {
            top.windowLevel.rawValue > (main?.windowLevel.rawValue ?? 0) {
             var vc = top.rootViewController
             while let next = vc?.presentedViewController { vc = next }
-            attach(to: vc?.view ?? top, action: action)
-        } else if let host = Presenter.top(), !(host is FDPlayerViewController) {
+            if let v = vc?.view ?? Optional(top), isPlayerHost(v) || vc == nil { attach(to: v, action: action) }
+        } else if let host = Presenter.top(), !(host is FDPlayerViewController), isPlayerHost(host.view) {
             attach(to: host.view, action: action)
         }
+    }
+
+    /// True only for full-screen video players (ours, AVKit's or WebKit's), never for the app's own screens.
+    static func isPlayerHost(_ view: UIView) -> Bool {
+        var r: UIResponder? = view
+        while let next = r?.next {
+            if let vc = next as? UIViewController {
+                if vc is AVPlayerViewController { return true }
+                let n = String(describing: type(of: vc))
+                return ["AVPlayer", "AVFull", "WebAV", "Fullscreen", "FullScreen", "VideoFull"].contains { n.contains($0) }
+            }
+            r = next
+        }
+        return false
     }
 
     /// Takes the button away from every window (the page's video left full screen).
@@ -485,11 +499,76 @@ enum DownloadOverlay {
             style(b, done: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { style(b, done: false) }
         }, for: .touchUpInside)
-        b.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(b)
-        NSLayoutConstraint.activate([
-            b.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
-            b.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -90)
-        ])
+        Sync(button: b, host: view).start()
+    }
+
+    /// Keeps the button sitting in the player's own top control row, and fading in and out with those controls.
+    final class Sync {
+        weak var button: UIButton?
+        weak var host: UIView?
+        private var timer: Timer?
+        init(button: UIButton, host: UIView) { self.button = button; self.host = host }
+
+        func start() {
+            tick()
+            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in self?.tick() }
+        }
+
+        private func effectiveAlpha(_ v: UIView, upTo host: UIView) -> CGFloat {
+            var a: CGFloat = 1
+            var cur: UIView? = v
+            while let c = cur, c !== host {
+                if c.isHidden { return 0 }
+                a *= CGFloat(c.layer.presentation()?.opacity ?? Float(c.alpha))
+                cur = c.superview
+            }
+            return a
+        }
+
+        private func candidates(in host: UIView, excluding b: UIView) -> [(UIView, CGRect)] {
+            var out = [(UIView, CGRect)]()
+            func walk(_ v: UIView) {
+                for s in v.subviews where s !== b {
+                    let r = s.convert(s.bounds, to: host)
+                    let name = String(describing: type(of: s))
+                    if (s is UIControl || name.contains("Button")), !s.isHidden,
+                       r.width >= 28, r.width <= 90, r.height >= 28, r.height <= 90,
+                       r.minY < host.bounds.height * 0.3, r.midX < host.bounds.width * 0.5 {
+                        out.append((s, r))
+                    }
+                    walk(s)
+                }
+            }
+            walk(host)
+            return out
+        }
+
+        private func tick() {
+            guard let b = button, let host = host, b.superview != nil, host.window != nil else {
+                button?.removeFromSuperview(); timer?.invalidate(); return
+            }
+            if !DownloadOverlay.isPlayerHost(host) && !(host is UIWindow) {
+                b.removeFromSuperview(); timer?.invalidate(); return
+            }
+            host.bringSubviewToFront(b)
+            let size = b.sizeThatFits(CGSize(width: 300, height: 60))
+            let found = candidates(in: host, excluding: b)
+            if let first = found.min(by: { $0.1.minX < $1.1.minX }) {
+                let row = found.filter { abs($0.1.minY - first.1.minY) < 14 }
+                let right = row.map { $0.1.maxX }.max() ?? first.1.maxX
+                let h = first.1.height
+                b.frame = CGRect(x: right + 12, y: first.1.minY, width: max(size.width, h), height: h)
+                let a = effectiveAlpha(first.0, upTo: host)
+                b.alpha = a
+                b.isUserInteractionEnabled = a > 0.4
+            } else {
+                // The player's controls couldn't be found: stay put in the top corner so it is still reachable.
+                let top = host.safeAreaInsets.top + 12
+                b.frame = CGRect(x: host.bounds.maxX - size.width - 16, y: top, width: size.width, height: 52)
+                b.alpha = 1
+                b.isUserInteractionEnabled = true
+            }
+        }
     }
 }
