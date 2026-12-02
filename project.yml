@@ -60,3 +60,5 @@ targets:
         - CFBundleURLName: com.jakebway.flashdown
           CFBundleURLSchemes:
           - flashdown
+          - http
+          - https

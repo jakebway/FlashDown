@@ -47,6 +47,12 @@ final class AppState: ObservableObject {
 
     /// flashdown://get?url=<link>   (what the Safari bookmarklet sends), or flashdown://https://example.com/file.zip
     func handle(url: URL) {
+        // A web link handed over by another app (when FlashDown is the default browser): open it in a new tab.
+        if let s = url.scheme?.lowercased(), s == "http" || s == "https" {
+            showManager = false
+            _ = BrowserStore.shared.newTab(url: url.absoluteString)
+            return
+        }
         guard url.scheme?.lowercased() == "flashdown" else { return }
         var target: URL?
         if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
