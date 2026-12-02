@@ -166,53 +166,16 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
 }
 
 @MainActor
-final class FDPlayerViewController: AVPlayerViewController, UIGestureRecognizerDelegate {
+final class FDPlayerViewController: AVPlayerViewController {
     var session: PlayerSession?
     var downloadAction: (() -> Void)?
-    private var button: UIButton?
-    private var fade: DispatchWorkItem?
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        guard downloadAction != nil else { return }
-        let b = UIButton(type: .system)
-        var cfg = UIButton.Configuration.filled()
-        cfg.image = UIImage(systemName: "arrow.down.circle.fill")
-        cfg.title = "Download"
-        cfg.imagePadding = 6
-        cfg.cornerStyle = .capsule
-        cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
-        cfg.baseForegroundColor = .white
-        b.configuration = cfg
-        b.addAction(UIAction { [weak self] _ in self?.downloadAction?(); self?.reveal() }, for: .touchUpInside)
-        b.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(b)
-        NSLayoutConstraint.activate([
-            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 80),
-            b.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20)
-        ])
-        button = b
-        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
-        tap.cancelsTouchesInView = false
-        tap.delegate = self
-        view.addGestureRecognizer(tap)
-        reveal()
+        if let action = downloadAction { DownloadOverlay.attach(to: view, action: action) }
     }
-
-    @objc private func tapped() { reveal() }
-    func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
-
-    /// Shows the Download button, then tucks it away a few seconds later, like the player's own controls.
-    private func reveal() {
-        button?.alpha = 1
-        fade?.cancel()
-        let w = DispatchWorkItem { [weak self] in UIView.animate(withDuration: 0.3) { self?.button?.alpha = 0 } }
-        fade = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
-    }
-
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard isBeingDismissed || presentingViewController == nil else { return }
@@ -468,7 +431,8 @@ struct VideosView: View {
 }
 
 
-/// A small Download button laid over a full-screen video player (ours or the web page's), fading after a few seconds.
+/// A Download button laid over a full-screen video player (ours or the web page's). It stays put while the video is
+/// full screen and confirms when the download has started.
 @MainActor
 enum DownloadOverlay {
     private static let tag = 7788
@@ -488,46 +452,44 @@ enum DownloadOverlay {
         }
     }
 
-    static func attach(to view: UIView, action: @escaping () -> Void) {
-        if view.viewWithTag(tag) != nil { return }
-        let b = UIButton(type: .system)
-        b.tag = tag
-        var cfg = UIButton.Configuration.filled()
-        cfg.image = UIImage(systemName: "arrow.down.circle.fill")
-        cfg.title = "Download"
+    /// Takes the button away from every window (the page's video left full screen).
+    static func removeAll() {
+        for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }) {
+            w.viewWithTag(tag)?.removeFromSuperview()
+            w.rootViewController?.presentedViewController?.view.viewWithTag(tag)?.removeFromSuperview()
+        }
+    }
+
+    private static func style(_ b: UIButton, done: Bool) {
+        var cfg: UIButton.Configuration
+        if #available(iOS 26.0, *) { cfg = UIButton.Configuration.glass() } else { cfg = UIButton.Configuration.filled(); cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.55) }
+        cfg.image = UIImage(systemName: done ? "checkmark.circle.fill" : "arrow.down.circle.fill")
+        cfg.title = done ? "Downloading" : nil
         cfg.imagePadding = 6
         cfg.cornerStyle = .capsule
-        cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.6)
-        cfg.baseForegroundColor = .white
+        cfg.baseForegroundColor = done ? UIColor(red: 0.66, green: 0.56, blue: 0.97, alpha: 1) : .white
+        cfg.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
+        cfg.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 22, weight: .semibold)
         b.configuration = cfg
-        b.addAction(UIAction { _ in action() }, for: .touchUpInside)
+    }
+
+    static func attach(to view: UIView, action: @escaping () -> Void) {
+        if let old = view.viewWithTag(tag) { old.alpha = 1; view.bringSubviewToFront(old); return }
+        let b = UIButton(type: .system)
+        b.tag = tag
+        style(b, done: false)
+        b.addAction(UIAction { [weak b] _ in
+            action()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            guard let b = b else { return }
+            style(b, done: true)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { style(b, done: false) }
+        }, for: .touchUpInside)
         b.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(b)
         NSLayoutConstraint.activate([
-            b.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 80),
-            b.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: 20)
+            b.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -16),
+            b.centerYAnchor.constraint(equalTo: view.centerYAnchor, constant: -90)
         ])
-        let helper = Fader(button: b)
-        let tap = UITapGestureRecognizer(target: helper, action: #selector(Fader.reveal))
-        tap.cancelsTouchesInView = false
-        tap.delegate = helper
-        view.addGestureRecognizer(tap)
-        objc_setAssociatedObject(b, &Fader.key, helper, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-        helper.reveal()
-    }
-
-    final class Fader: NSObject, UIGestureRecognizerDelegate {
-        nonisolated(unsafe) static var key = 0
-        weak var button: UIButton?
-        private var work: DispatchWorkItem?
-        init(button: UIButton) { self.button = button }
-        @objc func reveal() {
-            button?.alpha = 1
-            work?.cancel()
-            let w = DispatchWorkItem { [weak self] in UIView.animate(withDuration: 0.3) { self?.button?.alpha = 0 } }
-            work = w
-            DispatchQueue.main.asyncAfter(deadline: .now() + 4, execute: w)
-        }
-        func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith o: UIGestureRecognizer) -> Bool { true }
     }
 }

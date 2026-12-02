@@ -163,7 +163,7 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
-        if (body["fs"] as? Bool) == true { tab?.videoWentFullscreen(); return }
+        if let fs = body["fs"] as? Bool { if fs { tab?.videoWentFullscreen() } else { DownloadOverlay.removeAll() }; return }
         guard let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
             tab?.videoPressed(url: u, sources: (body["sources"] as? [[String: Any]]) ?? [])
@@ -319,6 +319,17 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             var v = ev.target, m = (v && v.webkitPresentationMode) || '';
             if (t === 'webkitbeginfullscreen' || m === 'fullscreen' || document.fullscreenElement || document.webkitFullscreenElement) {
               window.webkit.messageHandlers.fdMedia.postMessage({fs: true});
+            }
+          } catch (e) {}
+        }, true);
+      });
+      ['webkitendfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange', 'webkitfullscreenchange'].forEach(function(t) {
+        document.addEventListener(t, function(ev) {
+          try {
+            var v = ev.target, m = (v && v.webkitPresentationMode) || '';
+            if (t === 'webkitendfullscreen' || (t !== 'fullscreenchange' && t !== 'webkitfullscreenchange' && m !== 'fullscreen') ||
+                ((t === 'fullscreenchange' || t === 'webkitfullscreenchange') && !document.fullscreenElement && !document.webkitFullscreenElement)) {
+              window.webkit.messageHandlers.fdMedia.postMessage({fs: false});
             }
           } catch (e) {}
         }, true);
@@ -586,7 +597,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// The page's video just went full screen: put a Download button on whatever player appeared.
     func videoWentFullscreen() {
-        for delay in [0.5, 1.3] {
+        for delay in [0.4, 1.0, 2.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
             }
