@@ -459,7 +459,7 @@ struct GlassCard: ViewModifier {
 struct TabsView: View {
     @EnvironmentObject var store: BrowserStore
     @Environment(\.dismiss) private var dismiss
-    private let columns = [GridItem(.adaptive(minimum: 190), spacing: 14)]
+    private let columns = [GridItem(.adaptive(minimum: 150), spacing: 14)]
 
     var body: some View {
         FullBleed { TabsContent(dismiss: { dismiss() }, columns: columns) }
@@ -469,49 +469,47 @@ struct TabsView: View {
 private struct TabsContent: View {
     @EnvironmentObject var store: BrowserStore
     @Environment(\.bottomInset) private var bottomInset
+    @Environment(\.cameraGuard) private var cameraGuard
     let dismiss: () -> Void
     let columns: [GridItem]
 
     var body: some View {
-        VStack(spacing: 0) {
-            TopZone {
-                ScreenHeader(title: store.tabs.count == 1 ? "1 Tab" : "\(store.tabs.count) Tabs", onBack: dismiss) {
-                    GlassIconButton("plus") { store.newTab(); dismiss() }
-                }
-                HStack(spacing: 10) {
-                    Button { store.newTab(privateMode: true); dismiss() } label: {
-                        Label("Private", systemImage: "eyeglasses")
+        ZStack(alignment: .bottomTrailing) {
+            VStack(spacing: 0) {
+                ScreenHeader(title: store.tabs.count == 1 ? "1 Tab" : "\(store.tabs.count) Tabs", onBack: dismiss) { EmptyView() }
+                    .padding(.trailing, cameraGuard)
+                ScrollView {
+                    LazyVGrid(columns: columns, spacing: 14) {
+                        ForEach(store.tabs) { tab in
+                            TabCard(tab: tab, selected: tab.id == store.currentID)
+                                .onTapGesture { store.select(tab); dismiss() }
+                        }
                     }
-                    Button(role: .destructive) { store.closeAll(); dismiss() } label: {
-                        Label("Close All", systemImage: "xmark.square")
-                    }
-                    Spacer(minLength: 0)
+                    .padding(14)
+                    .padding(.trailing, cameraGuard > 0 ? 80 : 0)
+                    .padding(.bottom, bottomInset + 20)
                 }
-                .font(.footnote.weight(.semibold))
-                .buttonStyle(.plain)
-                .foregroundStyle(.white)
-                .labelStyle(TabActionLabel())
-                .padding(.horizontal, 14).padding(.top, 6)
             }
-            ScrollView {
-                LazyVGrid(columns: columns, spacing: 14) {
-                    ForEach(store.tabs) { tab in
-                        TabCard(tab: tab, selected: tab.id == store.currentID)
-                            .onTapGesture { store.select(tab); dismiss() }
-                    }
-                }
-                .padding(14)
-                .padding(.bottom, bottomInset + 20)
+            // Same floating pill as the browser, in the same spot.
+            VStack(spacing: 0) {
+                pillButton("plus") { store.newTab(); dismiss() }
+                pillButton("eyeglasses") { store.newTab(privateMode: true); dismiss() }
+                pillButton("xmark.square") { store.closeAll(); dismiss() }
             }
+            .foregroundStyle(.white)
+            .padding(.vertical, 6)
+            .modifier(GlassPill())
+            .padding(.trailing, 12)
+            .padding(.bottom, 14 + bottomInset)
         }
     }
-}
 
-private struct TabActionLabel: LabelStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) { configuration.icon; configuration.title }
-            .padding(.horizontal, 14).padding(.vertical, 8)
-            .background(Theme.card2, in: Capsule())
+    private func pillButton(_ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol).font(.system(size: 24, weight: .semibold))
+                .frame(width: 54, height: 54)
+                .contentShape(Rectangle())
+        }
     }
 }
 
