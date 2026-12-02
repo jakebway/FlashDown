@@ -440,7 +440,7 @@ struct GlassCard: ViewModifier {
 struct TabsView: View {
     @EnvironmentObject var store: BrowserStore
     @Environment(\.dismiss) private var dismiss
-    private let columns = [GridItem(.adaptive(minimum: 160), spacing: 14)]
+    private let columns = [GridItem(.adaptive(minimum: 190), spacing: 14)]
 
     var body: some View {
         FullBleed { TabsContent(dismiss: { dismiss() }, columns: columns) }
@@ -456,13 +456,23 @@ private struct TabsContent: View {
     var body: some View {
         VStack(spacing: 0) {
             TopZone {
-                ScreenHeader(title: "\(store.tabs.count) Tabs", onBack: dismiss) {
-                    Menu {
-                        Button { store.newTab(privateMode: true); dismiss() } label: { Label("New Private Tab", systemImage: "eyeglasses") }
-                        Button(role: .destructive) { store.closeAll(); dismiss() } label: { Label("Close All Tabs", systemImage: "xmark.square") }
-                    } label: { GlassIcon(name: "ellipsis") }
+                ScreenHeader(title: store.tabs.count == 1 ? "1 Tab" : "\(store.tabs.count) Tabs", onBack: dismiss) {
                     GlassIconButton("plus") { store.newTab(); dismiss() }
                 }
+                HStack(spacing: 10) {
+                    Button { store.newTab(privateMode: true); dismiss() } label: {
+                        Label("Private", systemImage: "eyeglasses")
+                    }
+                    Button(role: .destructive) { store.closeAll(); dismiss() } label: {
+                        Label("Close All", systemImage: "xmark.square")
+                    }
+                    Spacer(minLength: 0)
+                }
+                .font(.footnote.weight(.semibold))
+                .buttonStyle(.plain)
+                .foregroundStyle(.white)
+                .labelStyle(TabActionLabel())
+                .padding(.horizontal, 14).padding(.top, 6)
             }
             ScrollView {
                 LazyVGrid(columns: columns, spacing: 14) {
@@ -475,6 +485,14 @@ private struct TabsContent: View {
                 .padding(.bottom, bottomInset + 20)
             }
         }
+    }
+}
+
+private struct TabActionLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 6) { configuration.icon; configuration.title }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(Theme.card2, in: Capsule())
     }
 }
 
@@ -498,11 +516,12 @@ struct TabCard: View {
                 Theme.card
                 if let img = tab.snapshot {
                     Image(uiImage: img).resizable().scaledToFill()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 } else {
                     Image(systemName: "globe").font(.largeTitle).foregroundStyle(Theme.secondary)
                 }
             }
-            .frame(height: 190)
+            .frame(height: 210)
             .clipped()
         }
         .background(Theme.card2)
