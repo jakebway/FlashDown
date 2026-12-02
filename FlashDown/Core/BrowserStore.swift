@@ -439,7 +439,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         try {
           if (!e || e === document.body || e === document.documentElement || e.tagName === 'VIDEO') return false;
           // The player's own click layer (play/pause catcher) is not an ad.
-          if (e.closest && e.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-],[class*=video i]')) return false;
+          if (e.closest && e.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-]')) return false;
           var cs = getComputedStyle(e), r = e.getBoundingClientRect();
           var area = r.width * r.height, vp = window.innerWidth * window.innerHeight;
           if (area < 1500 || cs.visibility === 'hidden') return false;
