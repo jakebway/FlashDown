@@ -139,8 +139,8 @@ struct DownloadsView: View {
                     Button { dm.clearFinished() } label: { Label("Clear Finished", systemImage: "checkmark.circle") }
                 } label: { GlassIcon(name: "plus") }
             }
-            if searching { GlassSearchField(text: $query, prompt: "Search downloads") }
-            SpeedCard().padding(.horizontal, 14).padding(.bottom, 8)
+            if searching { GlassSearchField(text: $query, prompt: "Search downloads").coverDrop() }
+            SpeedCard().padding(.horizontal, 14).padding(.bottom, 8).coverDrop()
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         ForEach(DownloadFilter.allCases) { f in

@@ -310,7 +310,7 @@ struct VideosView: View {
         VStack(spacing: 0) {
             TopZone {
                 ScreenHeader(title: "Videos", onBack: { app.showManager = false }) { EmptyView() }
-                GlassSearchField(text: $query, prompt: "Search videos")
+                GlassSearchField(text: $query, prompt: "Search videos").coverDrop()
                 HStack {
                     Text("\(entries.count) \(entries.count == 1 ? "video" : "videos") · \(Fmt.bytes(entries.reduce(0) { $0 + $1.size }))")
                         .font(.footnote).foregroundStyle(Theme.secondary)

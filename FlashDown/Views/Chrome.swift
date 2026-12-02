@@ -166,6 +166,11 @@ private struct CameraNotchCard: ViewModifier {
 }
 
 extension View {
+    /// On the Duo's cover screen, nudges a bar down a little so the camera corner never clips it.
+    func coverDrop() -> some View {
+        padding(.top, DuoLayout.onCover(width: UIScreen.main.bounds.width) ? 14 : 0)
+    }
+
     /// Rounded card; on the Duo's cover screen it also flows around the camera.
     func cameraNotch(_ on: Bool, fill: Color, stroke: Color) -> some View {
         modifier(CameraNotchCard(on: on, fill: fill, stroke: stroke))
