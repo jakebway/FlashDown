@@ -37,6 +37,14 @@ extension AppState {
     func openFile(_ url: URL, fallback: @escaping (URL) -> Void) {
         guard Media.isAV(url) else { fallback(url); return }
         Task {
+            var url = url
+            if url.pathExtension.lowercased() == "ts" {
+                show("Converting to MP4…")
+                if let mp4 = await DownloadManager.convertTS(url) {
+                    DownloadManager.shared.renameFinished(from: url.lastPathComponent, to: mp4.lastPathComponent)
+                    url = mp4
+                }
+            }
             let ok = (try? await AVURLAsset(url: url).load(.isPlayable)) ?? false
             if ok {
                 play(url, title: url.deletingPathExtension().lastPathComponent)

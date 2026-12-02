@@ -350,6 +350,42 @@ final class DownloadManager: ObservableObject {
             fail(id, "Couldn't save the file: \(error.localizedDescription)")
             return
         }
+        if dest.pathExtension.lowercased() == "ts", let i = index(id) {
+            items[i].message = "Converting to MP4…"
+            Task.detached {
+                let mp4 = await DownloadManager.convertTS(dest)
+                await MainActor.run { DownloadManager.shared.finalize(id, mp4 ?? dest) }
+            }
+            return
+        }
+        finalize(id, dest)
+    }
+
+    /// Remuxes a .ts file into a playable .mp4 beside it and deletes the original. Returns nil if it can't be converted.
+    nonisolated static func convertTS(_ ts: URL) async -> URL? {
+        let name = ts.deletingPathExtension().lastPathComponent + ".mp4"
+        let out = Paths.unique(in: ts.deletingLastPathComponent(), name: name)
+        do {
+            try TSRemuxer.remux(ts, to: out)
+            try? FileManager.default.removeItem(at: ts)
+            return out
+        } catch {
+            try? FileManager.default.removeItem(at: out)
+            return nil
+        }
+    }
+
+    /// Points a finished download at a renamed file (after a conversion).
+    func renameFinished(from old: String, to new: String) {
+        for i in items.indices where items[i].finishedName == old {
+            items[i].finishedName = new
+            items[i].name = new
+        }
+        save()
+    }
+
+    private func finalize(_ id: UUID, _ dest: URL) {
+        guard let i = index(id) else { try? FileManager.default.removeItem(at: dest); return }
         let size = (try? FileManager.default.attributesOfItem(atPath: dest.path)[.size] as? Int64) ?? items[i].total
         items[i].state = .done
         items[i].finishedName = dest.lastPathComponent
