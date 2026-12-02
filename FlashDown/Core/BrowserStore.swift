@@ -385,7 +385,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           if (!v) return false;
           if (v.__fdBusy) { dbg(why + ': skipped (busy)'); return false; }
           var r = v.getBoundingClientRect();
-          if (r.width < 120 || r.height < 68) { dbg(why + ': skipped (small) ' + desc(v)); return false; }
+          if (r.width < 120 || r.height < 68) {
+            // Some players hide the <video> itself (0x0) and draw it inside a big player box: that box counts.
+            var box = v.closest ? v.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-]') : null;
+            var br = box ? box.getBoundingClientRect() : null;
+            if (!br || br.width < 280 || br.height < 150) { dbg(why + ': skipped (small) ' + desc(v)); return false; }
+          }
           dbg(why + ': opening ' + desc(v));
           v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
           var t = v.currentTime || 0;
@@ -432,6 +437,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       function isGhost(e) {
         try {
           if (!e || e === document.body || e === document.documentElement || e.tagName === 'VIDEO') return false;
+          // The player's own click layer (play/pause catcher) is not an ad.
+          if (e.closest && e.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-],[class*=video i]')) return false;
           var cs = getComputedStyle(e), r = e.getBoundingClientRect();
           var area = r.width * r.height, vp = window.innerWidth * window.innerHeight;
           if (area < 1500 || cs.visibility === 'hidden') return false;
@@ -469,7 +476,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (!v) {
           // Many players only create their <video> after the first tap. A tap on a player (or anywhere in an embedded
           // player frame) while nothing plays is a play press: open our player now and mute whatever the page starts.
-          var playing = allVideos(document, []).some(function(m) { return !m.paused && !m.ended; });
+          var playing = allVideos(document, []).some(function(m) { return !m.paused && !m.ended && !(m.muted && m.loop); });
           var tg = ev.target, ok = false;
           try {
             var isLink = tg && tg.closest && tg.closest('a[href],button[type=submit],input,select,textarea,[role=link]');
@@ -481,6 +488,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
               } else if (tg && tg.closest) {
                 var pb = tg.closest('[class*=play i],[class*=vjs-big],[class*=jw-display],[class*=plyr__control--overlaid]');
                 if (pb) { var br = (pb.closest('[class*=player i],[class*=video i]') || pb).getBoundingClientRect(); ok = br.width >= 280 && br.height >= 150; }
+                // A tap on a big player box whose video is hidden (0x0, fed by a source list) is a play press too.
+                if (!ok) {
+                  var pbox = tg.closest('[class*=player i],[class*=plyr],[class*=jw-],[class*=vjs-]');
+                  if (pbox && pbox.querySelector('video')) { var pr = pbox.getBoundingClientRect(); ok = pr.width >= 280 && pr.height >= 150; }
+                }
               }
             }
           } catch (e) {}
