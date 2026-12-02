@@ -738,7 +738,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                 guard let u = d["url"] as? String, !u.isEmpty else { return nil }
                 return (u, (d["q"] as? Int) ?? 0)
             }
-            func pick() -> URL? {
+            @MainActor func pick() -> URL? {
                 if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0, let u = URL(string: best.0) { return u }
                 if let u = URL(string: src), ["http", "https"].contains(u.scheme ?? "") { return u }
                 if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }) { return URL(string: m.url) }
