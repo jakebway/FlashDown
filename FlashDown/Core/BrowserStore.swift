@@ -366,6 +366,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       }
       // Every page video plays in FlashDown's own player: pressing play, or any full-screen request, opens it there.
       window.__fdNoFS = false;
+      // Automatic hand-over of playing videos to our player is off: pages play their own videos. (Flip to true to bring it back.)
+      window.__fdAuto = false;
       // Our player opens only when the person presses play: a tap just before the video starts. A video that carries on
       // playing in the page (after our player is closed) never reopens it.
       window.__fdTapAt = 0; window.__fdResumeUntil = 0;
@@ -381,6 +383,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       }
       function openIn(v, why) {
         try {
+          if (!window.__fdAuto) return false;
           if (window.__fdNoFS) { dbg(why + ': skipped (off)'); return false; }
           if (!v) return false;
           if (v.__fdBusy) { dbg(why + ': skipped (busy)'); return false; }
@@ -497,7 +500,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
               }
             }
           } catch (e) {}
-          if (!playing && ok && !window.__fdLazy) {
+          if (window.__fdAuto && !playing && ok && !window.__fdLazy) {
             dbg('tap: no video yet, opening anyway (' + (window !== window.top ? 'frame' : 'player') + ')');
             window.__fdLazy = true; setTimeout(function() { window.__fdLazy = false; }, 5000);
             var n = 0, mt = setInterval(function() {
