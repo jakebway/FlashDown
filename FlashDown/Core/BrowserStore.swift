@@ -777,12 +777,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                 return nil
             }
             // Give the page's stream request a moment to show up, and keep looking for a few seconds if it has not yet.
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            var chosen = pick()
+            var chosen = pick()          // usually known already: open at once, no waiting
             VideoLog.shared.add("app: open requested, src=\(src.isEmpty ? "none" : String(src.prefix(60))) offered=\(offered.count) sniffed=\(media.count) (\(media.suffix(3).map { "\($0.kind.rawValue):\(String($0.url.suffix(40)))" }.joined(separator: ", ")))")
             var waited = 0
-            while chosen == nil && waited < 8 {
-                try? await Task.sleep(nanoseconds: 500_000_000)
+            while chosen == nil && waited < 12 {
+                try? await Task.sleep(nanoseconds: 350_000_000)
                 chosen = pick()
                 waited += 1
             }
