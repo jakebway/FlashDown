@@ -23,6 +23,8 @@ final class BrowserStore: ObservableObject {
     @Published var currentID: UUID?
     /// What the address bar holds while it is being edited, so suggestions can follow along.
     @Published var addressText = ""
+    /// Live search-engine completions for `addressText`, like Safari and Chrome show while typing.
+    @Published var remoteSuggestions: [String] = []
     @Published var addressFocused = false
     @Published var searches: [String] = UserDefaults.standard.stringArray(forKey: "fd.searches") ?? []
     @Published var ready = false
@@ -131,12 +133,29 @@ final class BrowserStore: ObservableObject {
     }
 
     struct Suggestion: Identifiable {
-        enum Kind { case typed, search, history, bookmark }
+        enum Kind { case typed, search, remote, history, bookmark }
         let id = UUID()
         let kind: Kind
         let title: String
         let detail: String
         let go: String
+    }
+
+    /// Asks the search engine what people type after this. Quiet on failure; results only apply if the text is unchanged.
+    func fetchRemoteSuggestions(for text: String) async {
+        let q = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Looks like an address (has a scheme, or a dot and no spaces): no search completions needed.
+        if q.isEmpty || q.contains("://") || (q.contains(".") && !q.contains(" ")) {
+            remoteSuggestions = []; return
+        }
+        guard let enc = q.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
+              let url = URL(string: AppSettings.shared.engine.suggestPrefix + enc) else { return }
+        var req = URLRequest(url: url, timeoutInterval: 4)
+        req.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        guard let (data, _) = try? await URLSession.shared.data(for: req), !Task.isCancelled,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [Any],
+              json.count > 1, let list = json[1] as? [String] else { return }
+        if q == addressText.trimmingCharacters(in: .whitespacesAndNewlines) { remoteSuggestions = list }
     }
 
     /// Matches for what is being typed: the typed text itself, past searches, bookmarks and visited pages.
@@ -146,7 +165,10 @@ final class BrowserStore: ObservableObject {
         var out = [Suggestion(kind: .typed, title: text.trimmingCharacters(in: .whitespaces), detail: "Search or go", go: text)]
         let past = searches.filter { $0.lowercased().contains(t) && $0.lowercased() != t }
             .sorted { ($0.lowercased().hasPrefix(t) ? 0 : 1) < ($1.lowercased().hasPrefix(t) ? 0 : 1) }
-        out += past.prefix(4).map { Suggestion(kind: .search, title: $0, detail: "", go: $0) }
+        out += past.prefix(2).map { Suggestion(kind: .search, title: $0, detail: "", go: $0) }
+        let have = Set(out.map { $0.title.lowercased() })
+        out += remoteSuggestions.filter { !have.contains($0.lowercased()) }.prefix(6)
+            .map { Suggestion(kind: .remote, title: $0, detail: "", go: $0) }
         out += bookmarks.filter { $0.title.lowercased().contains(t) || $0.url.lowercased().contains(t) }.prefix(2)
             .map { Suggestion(kind: .bookmark, title: $0.title, detail: $0.url, go: $0.url) }
         var seen = Set(out.map { $0.go })

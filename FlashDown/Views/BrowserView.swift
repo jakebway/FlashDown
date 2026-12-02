@@ -398,6 +398,12 @@ struct SuggestionsPanel: View {
                                 }
                             }
                             Spacer(minLength: 0)
+                            if s.kind == .search || s.kind == .remote || s.kind == .typed {
+                                Image(systemName: "arrow.up.left").font(.footnote).foregroundStyle(Theme.secondary)
+                                    .frame(width: 32, height: 32)
+                                    .contentShape(Rectangle())
+                                    .onTapGesture { store.addressText = s.go }
+                            }
                         }
                         .padding(.horizontal, 14).padding(.vertical, 10)
                         .contentShape(Rectangle())
@@ -410,12 +416,18 @@ struct SuggestionsPanel: View {
         .frame(maxHeight: 420)
         .fixedSize(horizontal: false, vertical: true)
         .modifier(GlassCard())
+        .task(id: store.addressText) {
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            if Task.isCancelled { return }
+            await store.fetchRemoteSuggestions(for: store.addressText)
+        }
     }
 
     private func icon(_ k: BrowserStore.Suggestion.Kind) -> String {
         switch k {
         case .typed: return "magnifyingglass"
         case .search: return "clock.arrow.circlepath"
+        case .remote: return "magnifyingglass"
         case .history: return "clock"
         case .bookmark: return "star"
         }

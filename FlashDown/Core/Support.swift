@@ -106,6 +106,18 @@ enum SearchEngine: String, CaseIterable, Identifiable {
     }
 }
 
+extension SearchEngine {
+    /// The engine's own autocomplete endpoint (all four answer in the OpenSearch format: ["query", ["a", "b"]]).
+    var suggestPrefix: String {
+        switch self {
+        case .google: return "https://suggestqueries.google.com/complete/search?client=firefox&q="
+        case .duck: return "https://duckduckgo.com/ac/?type=list&q="
+        case .bing: return "https://api.bing.com/osjson.aspx?query="
+        case .brave: return "https://search.brave.com/api/suggest?q="
+        }
+    }
+}
+
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
     private let d = UserDefaults.standard
