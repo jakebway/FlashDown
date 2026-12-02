@@ -32,6 +32,8 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     private var torn = false
     private var started = false
     private var speed: Float = 1
+    private var manualPiP = false
+    private var observers: [NSObjectProtocol] = []
 
     init(url: URL, headers: [String: String], title: String, start: Double) {
         self.url = url
@@ -106,7 +108,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         let pipButton = makeButton("pip.enter")
         pipButton.addAction(UIAction { [weak self] _ in
             guard let p = self?.pip else { return }
-            if p.isPictureInPictureActive { p.stopPictureInPicture() } else { p.startPictureInPicture() }
+            if p.isPictureInPictureActive { p.stopPictureInPicture() } else { self?.manualPiP = true; p.startPictureInPicture() }
         }, for: .touchUpInside)
         let speedButton = makeButton("gauge.with.dots.needle.67percent")
         speedButton.showsMenuAsPrimaryAction = true
@@ -219,6 +221,22 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
                 if playing { self?.scheduleHide() } else { self?.showControls() }
             }
         }
+        // Like YouTube Premium: leaving the app keeps the picture (Picture in Picture) or at least the sound going.
+        let nc = NotificationCenter.default
+        observers.append(nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self, self.pip?.isPictureInPictureActive != true else { return }
+                self.layerView.playerLayer.player = nil          // audio carries on without a visible picture
+                if self.player.timeControlStatus == .paused { return }
+                self.player.play()
+            }
+        })
+        observers.append(nc.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                guard let self = self else { return }
+                self.layerView.playerLayer.player = self.player
+            }
+        })
         timeObserver = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.5, preferredTimescale: 600), queue: .main) { [weak self] t in
             Task { @MainActor in self?.tick(t.seconds) }
         }
@@ -301,6 +319,8 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         timeObserver = nil
         statusObserver = nil
         rateObserver = nil
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
+        observers = []
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(false) }
         AppState.shared.activeStream = nil
     }
@@ -308,6 +328,9 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     // MARK: Picture in Picture
 
     func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        // Leaving the app starts it automatically and the player stays put; the button tucks the player away too.
+        guard manualPiP else { return }
+        manualPiP = false
         pipStarting = true
         if presentingViewController != nil { dismiss(animated: true) }
     }
@@ -319,7 +342,8 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     }
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
         pipStarting = false
-        if !restoring && presentingViewController == nil { teardown() }
+        // Closing the floating window ends playback, as in YouTube; returning to the app (restore) keeps it.
+        if !restoring && UIApplication.shared.applicationState != .background { teardown(); if presentingViewController != nil { dismiss(animated: false) } }
         restoring = false
     }
 }
