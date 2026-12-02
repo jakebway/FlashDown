@@ -282,6 +282,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         } catch (e) {}
         return out;
       }
+      // While FlashDown's own player is open, the page may not pause-then-pop-up its video full screen (it does that on rotation).
+      window.__fdNoFS = false;
+      ['webkitEnterFullscreen', 'webkitEnterFullScreen', 'requestFullscreen', 'webkitRequestFullscreen'].forEach(function(n) {
+        [window.HTMLVideoElement && HTMLVideoElement.prototype, window.Element && Element.prototype].forEach(function(P) {
+          if (!P || !P[n]) return;
+          var orig = P[n];
+          P[n] = function() { if (window.__fdNoFS) return Promise.resolve(); return orig.apply(this, arguments); };
+        });
+      });
+      window.addEventListener('message', function(ev) {
+        var d = ev.data;
+        if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
+        window.__fdNoFS = (d === '__fdMedia:off');
+        if (window.__fdNoFS) {
+          try { document.querySelectorAll('video,audio').forEach(function(m) { try { m.pause(); } catch (e) {} }); } catch (e) {}
+          try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+        }
+        for (var i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage(d, '*'); } catch (e) {} }
+      });
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {
@@ -510,6 +529,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             guard let u = d["url"] as? String, !u.isEmpty else { return nil }
             return (u, (d["q"] as? Int) ?? 0)
         }
+        let qs = Array(Set(offered.map { $0.1 }.filter { $0 > 0 })).sorted(by: >)
+        if offered.count > 1 { AppState.shared.show(qs.isEmpty ? "The page offers \(offered.count) copies but doesn't say their quality." : "Page offers: " + qs.map { "\($0)p" }.joined(separator: ", ")) }
         if let best = offered.max(by: { $0.1 < $1.1 }), best.1 > 0 {
             let current = offered.first(where: { $0.0 == url })?.1 ?? 0
             if best.1 > current { url = best.0 }
@@ -529,9 +550,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     /// Stops any video playing inside the page (it would otherwise pop back up full screen when the phone turns).
-    func pauseMedia() {
-        webView.pauseAllMediaPlayback { }
-        webView.evaluateJavaScript("document.querySelectorAll('video,audio').forEach(function(m){try{m.pause()}catch(e){}})", completionHandler: nil)
+    func pauseMedia() { setMediaSuspended(true) }
+
+    /// On: nothing in the page plays or goes full screen. Off: the page is back to normal.
+    func setMediaSuspended(_ on: Bool) {
+        if on { webView.pauseAllMediaPlayback { } }
+        webView.setAllMediaPlaybackSuspended(on) { }
+        webView.evaluateJavaScript("window.postMessage('\(on ? "__fdMedia:off" : "__fdMedia:on")','*')", completionHandler: nil)
     }
 
     func samplePageColor() {

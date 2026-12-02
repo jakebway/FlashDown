@@ -142,6 +142,7 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
         timeObserver = nil
         statusObserver = nil
         player = nil
+        BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(false) }
         if controller?.presentingViewController != nil { controller?.dismiss(animated: true) }
         AppState.shared.activePlayer = nil
     }
@@ -223,7 +224,7 @@ final class FDPlayerViewController: AVPlayerViewController, UIGestureRecognizerD
 extension AppState {
     func play(_ url: URL, title: String, headers: [String: String] = [:]) {
         guard let top = Presenter.top() else { return }
-        BrowserStore.shared.tabs.forEach { $0.pauseMedia() }
+        BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }
         let session = PlayerSession(item: PlayerItem(url: url, title: title, headers: headers))
         let vc = FDPlayerViewController()
         vc.session = session
@@ -254,8 +255,8 @@ struct VideoEntry: Identifiable, Hashable {
     let date: Date
 }
 
-private final class MetaBox { let image: UIImage?; let duration: Double
-    init(image: UIImage?, duration: Double) { self.image = image; self.duration = duration } }
+private final class MetaBox { let image: UIImage?; let duration: Double; let size: CGSize
+    init(image: UIImage?, duration: Double, size: CGSize = .zero) { self.image = image; self.duration = duration; self.size = size } }
 private let metaCache = NSCache<NSString, MetaBox>()
 
 private struct VideoThumb: View {
@@ -290,6 +291,14 @@ private struct VideoThumb: View {
                 }
             }
         }
+        .overlay(alignment: .topLeading) {
+            if let m = meta, m.size.height > 0 {
+                Text("\(Int(min(m.size.width, m.size.height)))p").font(.system(size: 10, weight: .bold)).foregroundStyle(.white)
+                    .padding(.horizontal, 5).padding(.vertical, 2)
+                    .background(Theme.blue.opacity(0.85), in: RoundedRectangle(cornerRadius: 4))
+                    .padding(4)
+            }
+        }
         .frame(width: 104, height: 62)
         .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         .task(id: url) { await load() }
@@ -301,6 +310,12 @@ private struct VideoThumb: View {
         let asset = AVURLAsset(url: url)
         let dur = (try? await asset.load(.duration).seconds) ?? 0
         var image: UIImage?
+        var pixels = CGSize.zero
+        if !Media.isAudio(url), let track = try? await asset.loadTracks(withMediaType: .video).first,
+           let n = try? await track.load(.naturalSize), let t = try? await track.load(.preferredTransform) {
+            let r = n.applying(t)
+            pixels = CGSize(width: abs(r.width), height: abs(r.height))
+        }
         if !Media.isAudio(url) {
             let gen = AVAssetImageGenerator(asset: asset)
             gen.appliesPreferredTrackTransform = true
@@ -308,7 +323,7 @@ private struct VideoThumb: View {
             let at = CMTime(seconds: dur.isFinite && dur > 2 ? 1 : 0, preferredTimescale: 600)
             if let cg = try? await gen.image(at: at).image { image = UIImage(cgImage: cg) }
         }
-        let box = MetaBox(image: image, duration: dur.isFinite ? dur : 0)
+        let box = MetaBox(image: image, duration: dur.isFinite ? dur : 0, size: pixels)
         metaCache.setObject(box, forKey: key)
         meta = box
     }
