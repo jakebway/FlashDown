@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import AVFoundation
 
 struct Bookmark: Identifiable, Codable, Hashable {
     var id = UUID()
@@ -49,6 +50,10 @@ final class BrowserStore: ObservableObject {
             history = list
         } else {
             history = []
+        }
+        // Leaving the app while a page video plays: float it in Picture in Picture.
+        NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.current?.startPictureInPicture() }
         }
     }
 
@@ -155,7 +160,9 @@ struct MediaItem: Identifiable, Hashable {
 final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     weak var tab: BrowserTab?
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard let body = message.body as? [String: Any], let u = body["url"] as? String else { return }
+        guard let body = message.body as? [String: Any] else { return }
+        if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
+        guard let u = body["url"] as? String else { return }
         if (body["press"] as? Bool) == true {
             tab?.videoPressed(url: u, sources: (body["sources"] as? [[String: Any]]) ?? [])
         } else {
@@ -196,6 +203,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
     @Published var chromeHidden = false
     private var fullscreenObserver: NSKeyValueObservation?
+    /// When the person last touched a video (or an ad laid over one). Choosing a video must never leave the site.
+    var videoTapAt = Date.distantPast
     private var travel: CGFloat = 0
     private var lastOffset: CGFloat = 0
     private var lastToggle = Date.distantPast
@@ -314,6 +323,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         clearTimeout(pressTimer);
         if (ev.touches.length !== 1) return;
         px = ev.touches[0].clientX; py = ev.touches[0].clientY;
+        if (videoAt(px, py)) { try { window.webkit.messageHandlers.fdMedia.postMessage({tap: true}); } catch (e) {} }
         pressTimer = setTimeout(function() {
           var v = videoAt(px, py);
           if (!v) return;
@@ -361,6 +371,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         cfg.userContentController.add(mediaHandler, name: "fdMedia")
         cfg.preferences.javaScriptCanOpenWindowsAutomatically = false     // no pop-ups without a real tap
         cfg.allowsInlineMediaPlayback = true
+        cfg.allowsPictureInPictureMediaPlayback = true
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         cfg.mediaTypesRequiringUserActionForPlayback = .all                // no autoplaying video ads
         cfg.applicationNameForUserAgent = "Version/18.0 Mobile/15E148 Safari/604.1"
         webView = FullBleedWebView(frame: .zero, configuration: cfg)
@@ -560,6 +572,26 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
 
+    /// Moves the video that is playing in the page into Picture in Picture.
+    func startPictureInPicture() {
+        let js = """
+        (function(){
+          var vs = document.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) {
+            var v = vs[i];
+            if (!v.paused && !v.ended && v.readyState > 2) {
+              try {
+                if (v.webkitSetPresentationMode) { v.webkitSetPresentationMode('picture-in-picture'); return 1; }
+                if (v.requestPictureInPicture) { v.requestPictureInPicture(); return 1; }
+              } catch (e) {}
+            }
+          }
+          return 0;
+        })()
+        """
+        webView.evaluateJavaScript(js, completionHandler: nil)
+    }
+
     /// Saves the video the page is playing at the best quality it offers.
     func downloadCurrentVideo() {
         let pick = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video })
@@ -695,6 +727,15 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
            !navigationAction.sourceFrame.isMainFrame,
            Self.registrable(navigationAction.sourceFrame.securityOrigin.host) != Self.registrable(current.host),
            Self.registrable(current.host) != Self.registrable(url.host) {
+            blockedOne("Blocked an ad redirect.")
+            decisionHandler(.cancel, preferences)
+            return
+        }
+
+        // Choosing a video: nothing that follows may send the tab to another site.
+        if mainFrame, scheme != "about", Date().timeIntervalSince(videoTapAt) < 4, let current = webView.url,
+           Self.registrable(current.host) != Self.registrable(url.host),
+           !Self.authHosts.contains(where: { (url.host ?? "").hasSuffix($0) }) {
             blockedOne("Blocked an ad redirect.")
             decisionHandler(.cancel, preferences)
             return
