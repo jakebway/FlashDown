@@ -202,11 +202,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     private var observers: [NSKeyValueObservation] = []
     private var lastTouch = Date.distantPast
     private var pendingMethod = "GET"
+    private var userNavHost = ""                 // the site the person last chose to go to
     private var userNavAt = Date.distantPast     // when the person last chose to go somewhere
     private var nativeDownloads: [ObjectIdentifier: URL] = [:]
 
     private static let guardScript = """
     (function(){
+      function foreign(a) {
+        try { return new URL(a.href, location.href).origin !== location.origin; } catch (e) { return false; }
+      }
+      var ac = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function() {
+        if (this.target === '_blank' && !this.hasAttribute('download') && foreign(this)) { return; }
+        return ac.apply(this, arguments);
+      };
+      document.addEventListener('click', function(e) {
+        if (e.isTrusted) return;
+        var a = e.target && e.target.closest && e.target.closest('a');
+        if (a && a.target === '_blank' && !a.hasAttribute('download') && foreign(a)) { e.preventDefault(); e.stopImmediatePropagation(); }
+      }, true);
       var open = window.open;
       window.open = function(){
         if (navigator.userActivation && !navigator.userActivation.isActive) { return null; }
@@ -379,6 +393,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
     private var userActive: Bool { Date().timeIntervalSince(lastTouch) < 6 }
+    private func touched(within seconds: TimeInterval) -> Bool { Date().timeIntervalSince(lastTouch) < seconds }
 
     // MARK: Going places
 
@@ -398,6 +413,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         guard let url = target else { return }
         lastTouch = Date()        // typing an address counts as a deliberate move
         userNavAt = Date()
+        userNavHost = Self.registrable(url.host)
         chromeHidden = false
         webView.load(URLRequest(url: url))
     }
@@ -584,12 +600,25 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
         if mainFrame {
             pendingMethod = navigationAction.request.httpMethod ?? "GET"
-            if navigationAction.navigationType != .other { userNavAt = Date() }   // taps, back, reload, forms
+            if navigationAction.navigationType != .other {                       // taps, back, reload, forms, server redirects of those
+                userNavAt = Date()
+                userNavHost = Self.registrable(url.host)
+            }
         }
 
-        // Redirect guard: a page that was not touched can't send the tab to another site.
+        // An ad sitting in an iframe can't send the whole tab somewhere else, tapped or not.
+        if mainFrame, scheme != "about", let current = webView.url,
+           !navigationAction.sourceFrame.isMainFrame,
+           Self.registrable(navigationAction.sourceFrame.securityOrigin.host) != Self.registrable(current.host),
+           Self.registrable(current.host) != Self.registrable(url.host) {
+            blockedOne("Blocked an ad redirect.")
+            decisionHandler(.cancel, preferences)
+            return
+        }
+
+        // Redirect guard: a page that was not just touched can't send the tab to another site.
         if mainFrame, navigationAction.navigationType == .other, scheme != "about", let current = webView.url,
-           Self.registrable(current.host) != Self.registrable(url.host), !userActive {
+           Self.registrable(current.host) != Self.registrable(url.host), !touched(within: 2.5) {
             blockedOne("Blocked a redirect to \(url.host ?? "another site").", open: url)
             decisionHandler(.cancel, preferences)
             return
@@ -663,6 +692,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         // on screen; only a load the person started gets the "can't open" page.
         if webView.url != nil, Date().timeIntervalSince(userNavAt) > 30 { return }
         let failing = (ns.userInfo[NSURLErrorFailingURLStringErrorKey] as? String) ?? ""
+        // A failure on some other site than the one the person asked for is an ad or tracker hop. Stay put.
+        if webView.url != nil, let host = URL(string: failing)?.host, !userNavHost.isEmpty,
+           Self.registrable(host) != userNavHost { return }
         let text = ns.localizedDescription.replacingOccurrences(of: "<", with: "&lt;")
         let safe = failing.replacingOccurrences(of: "\"", with: "&quot;").replacingOccurrences(of: "<", with: "&lt;")
         let html = """
@@ -681,6 +713,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = navigationAction.request.url, ["http", "https"].contains((url.scheme ?? "").lowercased()) else {
             blockedOne()
+            return nil
+        }
+        let fromAdFrame = !navigationAction.sourceFrame.isMainFrame &&
+            Self.registrable(navigationAction.sourceFrame.securityOrigin.host) != Self.registrable(webView.url?.host)
+        if fromAdFrame {
+            blockedOne("Blocked a pop-up from an ad.")
             return nil
         }
         if navigationAction.navigationType == .linkActivated, userActive {
