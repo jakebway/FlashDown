@@ -82,13 +82,15 @@ struct BrowserScreen: View {
                 // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
                 // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
                 GeometryReader { geo in
-                    let full = max(140, geo.size.width - 24 - cameraGuard)
+                    // Run right up to the camera / status widget, leaving the same gap there as on the left.
+                    let right: CGFloat = cameraGuard > 0 ? (geo.size.width > 500 ? 108 : 90) : 12
+                    let full = max(140, geo.size.width - 12 - right)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, full) : full)
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 12).padding(.trailing, 12 + cameraGuard)
+                    .padding(.leading, 12).padding(.trailing, right)
                     .padding(.top, hidden ? max(4, (topInset - 24) / 2) : max(5, (topInset - 40) / 2))
                 }
                 .frame(height: band)
