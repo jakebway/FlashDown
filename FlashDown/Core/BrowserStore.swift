@@ -394,6 +394,26 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         if (v.muted && v.loop) return;                       // silent looping backgrounds stay on the page
         openIn(v, 'play');
       }, true);
+      // Safety net for players whose play event never reaches the page (video inside a shadow root, players that start
+      // before the page is listening): any video that is actually playing gets handed to our player too.
+      function allVideos(root, out) {
+        try {
+          var vs = root.querySelectorAll('video');
+          for (var i = 0; i < vs.length; i++) out.push(vs[i]);
+          var all = root.querySelectorAll('*');
+          for (var j = 0; j < all.length; j++) if (all[j].shadowRoot) allVideos(all[j].shadowRoot, out);
+        } catch (e) {}
+        return out;
+      }
+      setInterval(function() {
+        if (window.__fdNoFS) return;
+        allVideos(document, []).forEach(function(v) {
+          if (v.paused || v.ended) { v.__fdSeen = false; return; }
+          if (v.__fdSeen || (v.muted && v.loop) || v.readyState < 2) return;
+          v.__fdSeen = true;
+          openIn(v, 'poll');
+        });
+      }, 700);
       window.addEventListener('message', function(ev) {
         var d = ev.data;
         if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
