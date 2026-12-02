@@ -188,8 +188,8 @@ extension AppState {
 
     func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {
         guard let top = Presenter.top() else { return }
+        if hasActiveStream { return }
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }
-        if activeStream != nil { return }
         let vc = StreamPlayerViewController(url: url, headers: headers, title: title, start: start)
         activeStream = vc
         top.present(vc, animated: true)

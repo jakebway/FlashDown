@@ -314,6 +314,12 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         dismiss(animated: true)
     }
 
+    /// Still on screen, being presented, or playing in Picture in Picture.
+    var isAlive: Bool {
+        presentingViewController != nil || isBeingPresented || view.window != nil || pip?.isPictureInPictureActive == true
+    }
+    func forceTeardown() { teardown() }
+
     private func teardown() {
         guard !torn else { return }
         torn = true

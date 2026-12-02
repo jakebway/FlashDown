@@ -384,7 +384,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           dbg(why + ': opening ' + desc(v));
           v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
           var t = v.currentTime || 0;
-          try { v.pause(); } catch (e) {}
+          // Keep it playing, silently, so the page goes on requesting its stream (a paused video may never ask).
+          if (v.__fdWasMuted === undefined) v.__fdWasMuted = v.muted;
+          try { v.muted = true; } catch (e) {}
           var src = v.currentSrc || v.src || '';
           window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: /^https?:/i.test(src) ? src : '', t: t, why: why, sources: sourcesOf(v)});
           return true;
@@ -455,6 +457,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         var d = ev.data;
         if (d !== '__fdMedia:off' && d !== '__fdMedia:on') return;
         window.__fdNoFS = (d === '__fdMedia:off');
+        if (!window.__fdNoFS) {
+          try { allVideos(document, []).forEach(function(m) { if (m.__fdWasMuted !== undefined) { m.muted = m.__fdWasMuted; m.__fdWasMuted = undefined; } }); } catch (e) {}
+        }
         if (window.__fdNoFS) {
           try { document.querySelectorAll('video,audio').forEach(function(m) { try { m.pause(); } catch (e) {} }); } catch (e) {}
           try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
@@ -621,7 +626,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         guard g.state == .began else { return }
         lastTouch = Date()
         // Any new touch means the person is back on the page: never leave its videos frozen.
-        if mediaSuspended && AppState.shared.activeStream == nil { setMediaSuspended(false) }
+        if mediaSuspended && !AppState.shared.hasActiveStream { setMediaSuspended(false) }
     }
     @objc private func pulled(_ r: UIRefreshControl) { webView.reload() }
 
@@ -753,12 +758,11 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// A page video was started or sent full screen: play it in FlashDown's own player instead.
     func openInPlayer(src: String, time: Double, sources: [[String: Any]]) {
-        if AppState.shared.activeStream != nil { return }
-        pauseMedia()
+        if AppState.shared.hasActiveStream { return }
         // Failsafe: if our player never comes up, the page must not stay frozen.
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: 12_000_000_000)
-            if let self, self.mediaSuspended, AppState.shared.activeStream == nil { self.setMediaSuspended(false) }
+            if let self, self.mediaSuspended, !AppState.shared.hasActiveStream { self.setMediaSuspended(false) }
         }
         Task { @MainActor in
             let offered = sources.compactMap { d -> (String, Int)? in
@@ -815,7 +819,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// The page's video just went full screen: put a Download button on whatever player appeared.
     func videoWentFullscreen(time: Double = 0) {
         // Our player is already up: the page's own full-screen player must not cover it.
-        if AppState.shared.activeStream != nil {
+        if AppState.shared.hasActiveStream {
             webView.closeAllMediaPresentations { }
             return
         }
@@ -1058,7 +1062,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
-        if mediaSuspended && AppState.shared.activeStream == nil { setMediaSuspended(false) }
+        if mediaSuspended && !AppState.shared.hasActiveStream { setMediaSuspended(false) }
         setChrome(hidden: false)
         media.removeAll()
     }

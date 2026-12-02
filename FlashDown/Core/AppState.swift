@@ -19,6 +19,15 @@ final class AppState: ObservableObject {
     /// The video player currently on screen (or in Picture in Picture), kept alive here.
     var activePlayer: AVPlayerViewController?
     var activeStream: StreamPlayerViewController?
+    /// Is our player really up? A player that was dismissed some way that skipped its cleanup must not block every
+    /// later video, so a stale one is cleared here.
+    var hasActiveStream: Bool {
+        guard let s = activeStream else { return false }
+        if s.isAlive { return true }
+        s.forceTeardown()
+        activeStream = nil
+        return false
+    }
     @Published var clipboardOffer = false
     private var lastPasteboardChange = UIPasteboard.general.changeCount
 
