@@ -225,6 +225,7 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
+        if let l = body["log"] as? String { VideoLog.shared.add(l); return }
         if (body["open"] as? Bool) == true {
             tab?.openInPlayer(src: (body["src"] as? String) ?? "", time: (body["t"] as? Double) ?? 0,
                               sources: (body["sources"] as? [[String: Any]]) ?? [])
@@ -363,11 +364,22 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       }
       // Every page video plays in FlashDown's own player: pressing play, or any full-screen request, opens it there.
       window.__fdNoFS = false;
+      function dbg(s) { try { window.webkit.messageHandlers.fdMedia.postMessage({log: location.host + ' · ' + s}); } catch (e) {} }
+      function desc(v) {
+        try {
+          var r = v.getBoundingClientRect(), cs = v.currentSrc || v.src || '';
+          return 'src=' + (cs ? (/^blob:/.test(cs) ? 'blob' : cs.slice(0, 70)) : 'none') + ' size=' + Math.round(r.width) + 'x' + Math.round(r.height) +
+                 ' muted=' + v.muted + ' loop=' + v.loop + ' dur=' + Math.round(v.duration || 0) + ' sources=' + v.querySelectorAll('source').length;
+        } catch (e) { return '?'; }
+      }
       function openIn(v, why) {
         try {
-          if (window.__fdNoFS || !v || v.__fdBusy) return false;
+          if (window.__fdNoFS) { dbg(why + ': skipped (off)'); return false; }
+          if (!v) return false;
+          if (v.__fdBusy) { dbg(why + ': skipped (busy)'); return false; }
           var r = v.getBoundingClientRect();
-          if (r.width < 120 || r.height < 68) return false;
+          if (r.width < 120 || r.height < 68) { dbg(why + ': skipped (small) ' + desc(v)); return false; }
+          dbg(why + ': opening ' + desc(v));
           v.__fdBusy = true; setTimeout(function() { v.__fdBusy = false; }, 4000);
           var t = v.currentTime || 0;
           try { v.pause(); } catch (e) {}
@@ -391,6 +403,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       document.addEventListener('play', function(ev) {
         var v = ev.target;
         if (!v || v.tagName !== 'VIDEO') return;
+        dbg('play event ' + desc(v));
         if (v.muted && v.loop) return;                       // silent looping backgrounds stay on the page
         openIn(v, 'play');
       }, true);
@@ -406,7 +419,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       document.addEventListener('pointerup', function(ev) {
         if (window.__fdNoFS) return;
         var v = videoAt(ev.clientX, ev.clientY);
-        if (!v || !v.paused || (v.muted && v.loop)) return;
+        if (!v) { if (allVideos(document, []).length) dbg('tap: no video under the finger'); return; }
+        if (!v.paused || (v.muted && v.loop)) return;
+        dbg('tap on paused video ' + desc(v));
         var tries = 0;
         var t = setInterval(function() {
           tries++;
@@ -748,12 +763,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             // Give the page's stream request a moment to show up, and keep looking for a few seconds if it has not yet.
             try? await Task.sleep(nanoseconds: 700_000_000)
             var chosen = pick()
+            VideoLog.shared.add("app: open requested, src=\(src.isEmpty ? "none" : String(src.prefix(60))) offered=\(offered.count) sniffed=\(media.count) (\(media.suffix(3).map { "\($0.kind.rawValue):\(String($0.url.suffix(40)))" }.joined(separator: ", ")))")
             var waited = 0
             while chosen == nil && waited < 8 {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 chosen = pick()
                 waited += 1
             }
+            VideoLog.shared.add(chosen == nil ? "app: no stream address found" : "app: playing \(String(chosen!.absoluteString.suffix(70)))")
             guard let first = chosen else {
                 setMediaSuspended(false)
                 // No address to hand our player (a site that streams through the page itself): play it, and still
