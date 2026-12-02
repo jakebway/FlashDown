@@ -423,7 +423,22 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
       document.addEventListener('pointerup', function(ev) {
         if (window.__fdNoFS) return;
         var v = videoAt(ev.clientX, ev.clientY);
-        if (!v) { if (allVideos(document, []).length) dbg('tap: no video under the finger'); return; }
+        if (!v) {
+          // Many players only create their <video> after the first tap. A tap on a player (or anywhere in an embedded
+          // player frame) while nothing plays is a play press: open our player now and mute whatever the page starts.
+          var playing = allVideos(document, []).some(function(m) { return !m.paused && !m.ended; });
+          var hit = ev.target && ev.target.closest ? ev.target.closest('[class*=player i],[class*=video i],[id*=player i],[id*=video i],[class*=jw-],[class*=vjs-],[class*=plyr]') : null;
+          if (!playing && (window !== window.top || hit) && !window.__fdLazy) {
+            dbg('tap: no video yet, opening anyway (' + (window !== window.top ? 'frame' : 'player') + ')');
+            window.__fdLazy = true; setTimeout(function() { window.__fdLazy = false; }, 5000);
+            var n = 0, mt = setInterval(function() {
+              allVideos(document, []).forEach(function(m) { if (m.__fdWasMuted === undefined) m.__fdWasMuted = m.muted; try { m.muted = true; } catch (e) {} });
+              if (++n > 60) clearInterval(mt);
+            }, 100);
+            window.webkit.messageHandlers.fdMedia.postMessage({open: true, src: '', t: 0, why: 'tap-lazy', sources: []});
+          } else if (allVideos(document, []).length) dbg('tap: no video under the finger');
+          return;
+        }
         if (!v.paused || (v.muted && v.loop)) return;
         dbg('tap on paused video ' + desc(v));
         // Open our player on the tap itself, without waiting for the page to start playing.
