@@ -221,6 +221,7 @@ struct DownloadsView: View {
 }
 
 struct SpeedCard: View {
+    @Environment(\.cameraGuard) private var cameraGuard
     @EnvironmentObject var dm: DownloadManager
 
     var body: some View {
@@ -238,8 +239,7 @@ struct SpeedCard: View {
                 .frame(height: 28)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(Theme.card, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Theme.stroke))
+        .cameraNotch(cameraGuard > 0 && cameraGuard <= DuoLayout.cameraW, fill: Theme.card, stroke: Theme.stroke)
     }
 }
 

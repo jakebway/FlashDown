@@ -73,6 +73,36 @@ enum DuoLayout {
     static let statusW: CGFloat = 124
 }
 
+/// A rounded card with a scooped-out notch at its top-right, so it runs the full width and flows around the camera.
+struct CameraNotchedRect: Shape {
+    var radius: CGFloat = 20
+    var notchWidth: CGFloat = 56
+    var notchDepth: CGFloat = 30
+    /// Distance from the card's right edge to the notch's right edge.
+    var notchInset: CGFloat = 12
+
+    func path(in rect: CGRect) -> Path {
+        let card = RoundedRectangle(cornerRadius: radius, style: .continuous).path(in: rect)
+        let notch = RoundedRectangle(cornerRadius: notchDepth / 1.6, style: .continuous).path(in: CGRect(
+            x: rect.maxX - notchInset - notchWidth, y: rect.minY - notchDepth,
+            width: notchWidth, height: notchDepth * 2))
+        return card.subtracting(notch)
+    }
+}
+
+extension View {
+    /// Cuts the camera notch out of a card when the layout is the Duo's camera-only corner.
+    @ViewBuilder func cameraNotch(_ on: Bool, fill: Color, stroke: Color) -> some View {
+        if on {
+            self.background(fill, in: CameraNotchedRect())
+                .overlay(CameraNotchedRect().stroke(stroke))
+        } else {
+            self.background(fill, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(stroke))
+        }
+    }
+}
+
 struct TopZone<Content: View>: View {
     let content: () -> Content
     @Environment(\.cameraGuard) private var cameraGuard
