@@ -1,13 +1,6 @@
 import SwiftUI
 import AVKit
 
-struct PlayerItem: Identifiable {
-    let id = UUID()
-    var url: URL
-    var title: String
-    var headers: [String: String] = [:]
-}
-
 enum Media {
     static let video: Set<String> = ["mp4", "m4v", "mov", "mkv", "webm", "avi", "ts", "m2ts", "flv", "wmv", "3gp"]
     static let audio: Set<String> = ["mp3", "m4a", "aac", "wav", "flac", "ogg", "oga", "opus", "aiff"]
@@ -48,7 +41,7 @@ extension AppState {
             }
             let ok = (try? await AVURLAsset(url: url).load(.isPlayable)) ?? false
             if ok {
-                play(url, title: url.deletingPathExtension().lastPathComponent)
+                playFile(url)
             } else {
                 show("iOS can't play .\(url.pathExtension.lowercased()) files. Use Share to open it in VLC or Infuse.")
                 fallback(url)
@@ -57,11 +50,11 @@ extension AppState {
     }
 }
 
-// MARK: - Player (the system's own player screen, so there are no duplicate buttons)
+// MARK: - Player for saved files (the system's own player screen)
 
 @MainActor
 final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
-    let item: PlayerItem
+    let url: URL
     private(set) var player: AVPlayer?
     private var timeObserver: Any?
     private var statusObserver: NSKeyValueObservation?
@@ -70,35 +63,27 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
     var restoring = false
     weak var controller: AVPlayerViewController?
 
-    init(item: PlayerItem) {
-        self.item = item
+    init(url: URL) {
+        self.url = url
         super.init()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
         try? AVAudioSession.sharedInstance().setActive(true)
-        let asset: AVURLAsset
-        if item.url.isFileURL {
-            asset = AVURLAsset(url: item.url)
-        } else {
-            asset = AVURLAsset(url: item.url, options: ["AVURLAssetHTTPHeaderFieldsKey": item.headers])
-        }
-        let playerItem = AVPlayerItem(asset: asset)
-        let p = AVPlayer(playerItem: playerItem)
+        let item = AVPlayerItem(url: url)
+        let p = AVPlayer(playerItem: item)
         player = p
-        statusObserver = playerItem.observe(\.status, options: [.new]) { [weak self] it, _ in
+        statusObserver = item.observe(\.status, options: [.new]) { [weak self] it, _ in
             let status = it.status
             let message = it.error?.localizedDescription
             Task { @MainActor in
                 guard let self = self else { return }
-                Diagnostics.shared.note("player item status \(status.rawValue) \(message ?? "")")
+                Diagnostics.shared.note("saved file player item status \(status.rawValue) \(message ?? "")")
                 if status == .failed {
                     self.finish()
                     AppState.shared.show(message ?? "iOS can't play this video.")
                 } else if status == .readyToPlay, !self.resumed {
                     self.resumed = true
-                    if self.item.url.isFileURL {
-                        let saved = Media.position(self.item.url)
-                        if saved > 5 { self.player?.seek(to: CMTime(seconds: saved - 2, preferredTimescale: 600)) }
-                    }
+                    let saved = Media.position(url)
+                    if saved > 5 { self.player?.seek(to: CMTime(seconds: saved - 2, preferredTimescale: 600)) }
                     self.player?.play()
                 }
             }
@@ -109,14 +94,12 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
         }
     }
 
+    /// Remembers where the video stopped, so it picks up there next time (or starts over once it has ended).
     private func remember(_ t: Double) {
-        guard item.url.isFileURL, t.isFinite, resumed else { return }
+        guard t.isFinite, resumed else { return }
         let dur = player?.currentItem?.duration.seconds ?? 0
-        if dur.isFinite, dur > 0, t > dur - 8 { Media.setPosition(item.url, 0) } else { Media.setPosition(item.url, t) }
+        Media.setPosition(url, dur.isFinite && dur > 0 && t > dur - 8 ? 0 : t)
     }
-
-    /// Saves the video being streamed (best quality) into Downloads.
-    func download() { AppState.shared.downloadStream(url: item.url, headers: item.headers, name: item.title) }
 
     func save() { if let t = player?.currentTime().seconds { remember(t) } }
 
@@ -153,14 +136,9 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
 @MainActor
 final class FDPlayerViewController: AVPlayerViewController {
     var session: PlayerSession?
-    var downloadAction: (() -> Void)?
 
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask { .allButUpsideDown }
 
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        if let action = downloadAction { DownloadOverlay.attach(to: view, action: action) }
-    }
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
         guard isBeingDismissed || presentingViewController == nil else { return }
@@ -200,15 +178,31 @@ extension AppState {
         }
     }
 
-    func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {
-        Diagnostics.shared.note("our player requested: \(url.isFileURL ? "file" : url.absoluteString.prefix(140)) start \(start)")
+    /// Plays a saved file in the system's own player (no Download button: it is already saved).
+    func playFile(_ url: URL) {
+        Diagnostics.shared.note("system player for saved file \(url.lastPathComponent)")
+        guard let top = Presenter.top() else { return }
+        let session = PlayerSession(url: url)
+        let vc = FDPlayerViewController()
+        vc.session = session
+        session.controller = vc
+        vc.player = session.player
+        vc.delegate = session
+        vc.allowsPictureInPicturePlayback = true
+        vc.canStartPictureInPictureAutomaticallyFromInline = true
+        vc.modalPresentationStyle = .fullScreen
+        top.present(vc, animated: true)
+    }
+
+    /// Plays a stream from the web in FlashDown's own player, which has the Download button.
+    func play(_ url: URL, title: String, headers: [String: String] = [:]) {
+        Diagnostics.shared.note("our player requested: \(url.absoluteString.prefix(140))")
         guard let top = Presenter.top() else { return }
         if hasActiveStream { return }
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }
-        let vc = StreamPlayerViewController(url: url, headers: headers, title: title, start: start)
+        let vc = StreamPlayerViewController(url: url, headers: headers, title: title)
         activeStream = vc
         top.present(vc, animated: true)
-        return
     }
 }
 
@@ -419,22 +413,22 @@ struct VideosView: View {
         let base = Paths.sanitize(renameText)
         guard !base.isEmpty else { return }
         let dest = e.url.deletingLastPathComponent().appendingPathComponent(base + "." + e.url.pathExtension)
-        if dest != e.url { try? FileManager.default.moveItem(at: e.url, to: dest) }
+        if dest != e.url {
+            try? FileManager.default.moveItem(at: e.url, to: dest)
+            dm.renameFinished(from: e.url.lastPathComponent, to: dest.lastPathComponent)
+        }
         renaming = nil
         reload()
     }
 
+    /// The videos are the finished downloads that are video or audio files, so the two lists always agree.
     private func reload() {
-        let keys: [URLResourceKey] = [.fileSizeKey, .contentModificationDateKey, .isDirectoryKey]
-        var found: [VideoEntry] = []
-        if let en = FileManager.default.enumerator(at: Paths.downloads, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) {
-            for case let url as URL in en where Media.isAV(url) {
-                let v = try? url.resourceValues(forKeys: Set(keys))
-                if v?.isDirectory == true { continue }
-                found.append(VideoEntry(url: url, size: Int64(v?.fileSize ?? 0), date: v?.contentModificationDate ?? .distantPast))
-            }
+        dm.pruneMissing()
+        entries = dm.items.compactMap { item in
+            guard item.state == .done, let url = item.fileURL, Media.isAV(url) else { return nil }
+            let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            return VideoEntry(url: url, size: Int64(size), date: item.added)
         }
-        entries = found.sorted { $0.date > $1.date }
     }
 }
 

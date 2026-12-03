@@ -89,6 +89,10 @@ final class DownloadManager: ObservableObject {
                 }
             }
         }
+        pruneMissing()
+        NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.pruneMissing() }
+        }
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             DispatchQueue.main.async { self?.tick() }
         }
@@ -465,6 +469,13 @@ final class DownloadManager: ObservableObject {
         save()
         updateKeepAlive()
         pump()
+    }
+
+    /// Forgets finished downloads whose file has been deleted (in Files, say), so the lists never show ghosts.
+    func pruneMissing() {
+        let before = items.count
+        items.removeAll { $0.state == .done && !($0.fileURL.map { FileManager.default.fileExists(atPath: $0.path) } ?? false) }
+        if items.count != before { save() }
     }
 
     func clearFinished() {

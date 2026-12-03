@@ -13,7 +13,6 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     let url: URL
     let headers: [String: String]
     let titleText: String
-    private let startTime: Double
     private let player: AVPlayer
     private let layerView = PlayerLayerView()
     private let controls = UIView()
@@ -35,14 +34,11 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     private var manualPiP = false
     private var observers: [NSObjectProtocol] = []
 
-    init(url: URL, headers: [String: String], title: String, start: Double) {
+    init(url: URL, headers: [String: String], title: String) {
         self.url = url
         self.headers = headers
         self.titleText = title
-        let saved = url.isFileURL ? Media.position(url) : 0
-        startTime = start > 0 ? start : (saved > 5 ? saved - 2 : 0)
-        let asset = url.isFileURL ? AVURLAsset(url: url)
-            : AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
+        let asset = AVURLAsset(url: url, options: headers.isEmpty ? nil : ["AVURLAssetHTTPHeaderFieldsKey": headers])
         player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
@@ -147,7 +143,6 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
                 if self?.player.timeControlStatus != .paused { self?.player.rate = Float(r) }
             }
         })
-        dl.isHidden = url.isFileURL
         let top = UIStackView(arrangedSubviews: [close, dl, pipButton, speedButton])
         top.axis = .horizontal
         top.spacing = 10
@@ -277,7 +272,6 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         super.viewDidAppear(animated)
         if !started {
             started = true
-            if startTime > 1 { player.seek(to: CMTime(seconds: startTime, preferredTimescale: 600)) }
             player.play()
         }
         scheduleHide()
@@ -293,7 +287,6 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
 
     private func tick(_ t: Double) {
         guard let dur = player.currentItem?.duration.seconds, dur.isFinite, dur > 0 else { return }
-        if url.isFileURL, t > 1 { Media.setPosition(url, t > dur - 8 ? 0 : t) }
         if !scrubbing {
             slider.maximumValue = Float(dur)
             slider.value = Float(t)
