@@ -349,7 +349,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// Picture in Picture can open with the video paused; keep it playing, like YouTube does.
     func keepPictureInPicturePlaying() {
-        webView.resumeAllMediaPlayback(completionHandler: nil)
+        webView.setAllMediaPlaybackSuspended(false, completionHandler: nil)
         webView.evaluateJavaScript("""
         Array.prototype.forEach.call(document.querySelectorAll('video'), function(v) {
           if (v.paused && v.webkitPresentationMode === 'picture-in-picture') { var p = v.play(); if (p && p.catch) p.catch(function() {}); }
