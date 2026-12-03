@@ -584,20 +584,13 @@ enum DownloadOverlay {
             return a
         }
 
-        /// Every visible button-like control under `root`, with its frame in the host's coordinates.
-        private func controls(under root: UIView, in host: UIView, excluding b: UIView) -> [(UIView, CGRect)] {
-            var out = [(UIView, CGRect)]()
-            func walk(_ v: UIView) {
-                for s in v.subviews where s !== b {
-                    let r = s.convert(s.bounds, to: host)
-                    let name = String(describing: type(of: s))
-                    if (s is UIControl || name.contains("Button")), !s.isHidden,
-                       r.width >= 28, r.width <= 90, r.height >= 28, r.height <= 90 { out.append((s, r)) }
-                    walk(s)
-                }
+        /// The first view under `root` whose class name contains `name`.
+        private func findView(named name: String, under root: UIView) -> UIView? {
+            for v in root.subviews {
+                if String(describing: type(of: v)).contains(name) { return v }
+                if let hit = findView(named: name, under: v) { return hit }
             }
-            walk(root)
-            return out
+            return nil
         }
 
         private func tick() {
@@ -615,25 +608,20 @@ enum DownloadOverlay {
 
             let root: UIView = (host as? UIWindow) ?? host.window ?? host
             if [10, 30, 60, 100].contains(ticks) { Diagnostics.shared.snapshot("player after \(ticks * 100) ms", of: root) }
-            let topRow = controls(under: root, in: host, excluding: b)
-                .filter { $0.1.minY < host.bounds.height * 0.3 && $0.1.midX < host.bounds.width * 0.5 }
-                .sorted { $0.1.minX < $1.1.minX }
-            if let first = topRow.first {
-                // The player's own buttons were found: sit right after them and fade exactly with them.
-                var edge = first.1.maxX
-                for next in topRow.dropFirst() where abs(next.1.minY - first.1.minY) < 14 && next.1.minX - edge < 24 { edge = next.1.maxX }
-                b.frame = CGRect(x: edge + 12, y: first.1.minY, width: first.1.height, height: first.1.height)
-                let a = effectiveAlpha(first.0, upTo: root)
+            if let group = findView(named: "DisplayModeControls", under: root) {
+                // The player's top-left group (close and more): sit right after it and fade exactly with it.
+                let r = group.convert(group.bounds, to: host)
+                b.frame = CGRect(x: r.maxX + 12, y: r.minY, width: r.height, height: r.height)
+                let a = effectiveAlpha(group, upTo: root)
                 b.alpha = a
-                note("follows \(type(of: first.0)), its opacity \(String(format: "%.1f", a))")
+                note("follows the player's top-left controls, opacity \(String(format: "%.1f", a))")
             } else {
-                // Not readable: use the player's usual layout (close and more on the left, 44 pt round) and its show/hide rules.
-                let inset = host.safeAreaInsets
-                b.frame = CGRect(x: inset.left + 136, y: inset.top > 10 ? inset.top : 26, width: 44, height: 44)
+                // Not found: use the player's usual layout and its show/hide rules (a tap toggles, they hide during playback).
+                b.frame = CGRect(x: host.safeAreaInsets.left + 136, y: 26, width: 44, height: 44)
                 if playing && visible && Date().timeIntervalSince(shownAt) > 4 { visible = false }
                 let target: CGFloat = visible ? 1 : 0
                 b.alpha += (target - b.alpha) * 0.5
-                note("no controls found; visible \(visible), playing \(playing)")
+                note("top-left controls not found; visible \(visible), playing \(playing)")
             }
             b.isUserInteractionEnabled = b.alpha > 0.4
         }

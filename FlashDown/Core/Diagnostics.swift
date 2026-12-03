@@ -84,7 +84,7 @@ final class Diagnostics {
         JSON.stringify({pipEnabled: document.pictureInPictureEnabled, pipElement: !!document.pictureInPictureElement,
           videos: Array.prototype.map.call(document.querySelectorAll('video'), function(v) {
             return {paused: v.paused, ready: v.readyState, mode: v.webkitPresentationMode, size: v.videoWidth + 'x' + v.videoHeight,
-                    noPip: v.disablePictureInPicture, host: (v.currentSrc || '').split('/')[2] || ''};
+                    noPip: v.disablePictureInPicture, pipMode: !!(v.webkitSupportsPresentationMode && v.webkitSupportsPresentationMode('picture-in-picture')), host: (v.currentSrc || '').split('/')[2] || ''};
           })})
         """
         return await withCheckedContinuation { cont in

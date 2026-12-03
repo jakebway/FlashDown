@@ -139,6 +139,9 @@ enum PageScripts {
           try { window.webkit.messageHandlers.fdMedia.postMessage({evt: type, mode: ev.target && ev.target.webkitPresentationMode || ''}); } catch (e) {}
         }, true);
       });
+      window.addEventListener('unhandledrejection', function(ev) {
+        try { window.webkit.messageHandlers.fdMedia.postMessage({evt: 'rejected promise: ' + String(ev.reason).slice(0, 120), mode: ''}); } catch (e) {}
+      });
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {
