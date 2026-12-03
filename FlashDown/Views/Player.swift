@@ -509,6 +509,7 @@ enum DownloadOverlay {
         }, for: .touchUpInside)
         b.alpha = 0
         view.addSubview(b)
+        Diagnostics.shared.note("download button attached to \(type(of: view)), forced \(forced)")
         Sync(button: b, host: view, forced: forced, probe: probe).start()
     }
 
@@ -527,6 +528,7 @@ enum DownloadOverlay {
         private var shownAt = Date()
         private var playing = false
         private var ticks = 0
+        private var lastNote = ""
 
         init(button: UIButton, host: UIView, forced: Bool, probe: @escaping (@escaping (Bool) -> Void) -> Void) {
             self.button = button; self.host = host; self.forced = forced; self.probe = probe
@@ -552,21 +554,15 @@ enum DownloadOverlay {
 
         nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-        /// Temporary: copies the player's view tree to the clipboard so its real button names and fade can be read.
-        private static func copyHierarchy(of root: UIView) {
-            var lines = ["FlashDown player tree"]
-            func walk(_ v: UIView, _ depth: Int) {
-                guard depth < 14, lines.count < 160 else { return }
-                let r = v.convert(v.bounds, to: root)
-                let a = v.layer.presentation()?.opacity ?? Float(v.alpha)
-                lines.append(String(repeating: " ", count: depth) + "\(type(of: v)) x\(Int(r.minX)) y\(Int(r.minY)) w\(Int(r.width)) h\(Int(r.height)) a\(String(format: "%.2f", a))\(v.isHidden ? " hidden" : "")")
-                v.subviews.forEach { walk($0, depth + 1) }
-            }
-            walk(root, 0)
-            UIPasteboard.general.string = lines.joined(separator: "\n")
+        /// Logs only when the text changes, so the timeline shows each change in the button's behaviour once.
+        private func note(_ text: String) {
+            guard text != lastNote else { return }
+            lastNote = text
+            Diagnostics.shared.note("download button: " + text)
         }
 
         private func stop() {
+            Diagnostics.shared.note("download button: stopped")
             timer?.invalidate()
             if let t = tap { t.view?.removeGestureRecognizer(t) }
             button?.removeFromSuperview()
@@ -613,7 +609,7 @@ enum DownloadOverlay {
             }
 
             let root: UIView = (host as? UIWindow) ?? host.window ?? host
-            if ticks == 15 { Self.copyHierarchy(of: root) }
+            if [10, 30, 60, 100].contains(ticks) { Diagnostics.shared.snapshot("player after \(ticks * 100) ms", of: root) }
             let topRow = controls(under: root, in: host, excluding: b)
                 .filter { $0.1.minY < host.bounds.height * 0.3 && $0.1.midX < host.bounds.width * 0.5 }
                 .sorted { $0.1.minX < $1.1.minX }
@@ -624,6 +620,7 @@ enum DownloadOverlay {
                 b.frame = CGRect(x: edge + 12, y: first.1.minY, width: first.1.height, height: first.1.height)
                 let a = effectiveAlpha(first.0, upTo: root)
                 b.alpha = a
+                note("follows \(type(of: first.0)), its opacity \(String(format: "%.1f", a))")
             } else {
                 // Not readable: use the player's usual layout (close and more on the left, 44 pt round) and its show/hide rules.
                 let inset = host.safeAreaInsets
@@ -631,6 +628,7 @@ enum DownloadOverlay {
                 if playing && visible && Date().timeIntervalSince(shownAt) > 4 { visible = false }
                 let target: CGFloat = visible ? 1 : 0
                 b.alpha += (target - b.alpha) * 0.5
+                note("no controls found; visible \(visible), playing \(playing)")
             }
             b.isUserInteractionEnabled = b.alpha > 0.4
         }

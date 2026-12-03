@@ -60,7 +60,10 @@ final class BrowserStore: ObservableObject {
         // Leaving the app while a page video plays: float it in Picture in Picture.
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             try? AVAudioSession.sharedInstance().setActive(true)
-            Task { @MainActor in self?.current?.startPictureInPicture() }
+            Task { @MainActor in
+                Diagnostics.shared.note("app leaving the foreground")
+                self?.current?.startPictureInPicture()
+            }
         }
     }
 

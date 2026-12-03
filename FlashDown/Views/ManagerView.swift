@@ -375,6 +375,7 @@ struct SettingsView: View {
     @EnvironmentObject var dm: DownloadManager
     @State private var home = ""
     @State private var copied = false
+    @State private var diagnosticsCopied = false
     @State private var confirmClear = false
 
     var body: some View {
@@ -454,6 +455,15 @@ struct SettingsView: View {
                 }
                 .listRowBackground(Theme.card)
 
+                Section {
+                    Button { copyDiagnostics() } label: {
+                        Label(diagnosticsCopied ? "Copied! Paste it into the chat" : "Copy diagnostics", systemImage: "doc.on.clipboard")
+                    }
+                } footer: {
+                    Text("Open a video full screen (and try Picture in Picture), close it, then tap this and paste the result to Claude.")
+                }
+                .listRowBackground(Theme.card)
+
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg.ignoresSafeArea())
@@ -472,6 +482,14 @@ struct SettingsView: View {
         settings.homeURL = t.isEmpty ? "https://www.google.com" : (t.contains("://") ? t : "https://" + t)
         home = settings.homeURL
         app.show("Home page saved")
+    }
+
+    private func copyDiagnostics() {
+        Task {
+            UIPasteboard.general.string = await Diagnostics.shared.report()
+            app.noteOwnCopy()
+            diagnosticsCopied = true
+        }
     }
 
     private func copyBookmarklet() {

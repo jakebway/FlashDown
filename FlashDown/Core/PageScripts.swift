@@ -134,6 +134,11 @@ enum PageScripts {
           try { window.webkit.messageHandlers.fdMedia.postMessage({fs: inFullscreen(ev)}); } catch (e) {}
         }, true);
       });
+      ['enterpictureinpicture', 'leavepictureinpicture', 'webkitpresentationmodechanged'].forEach(function(type) {
+        document.addEventListener(type, function(ev) {
+          try { window.webkit.messageHandlers.fdMedia.postMessage({evt: type, mode: ev.target && ev.target.webkitPresentationMode || ''}); } catch (e) {}
+        }, true);
+      });
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {

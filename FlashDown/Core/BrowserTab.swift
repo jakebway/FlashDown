@@ -23,7 +23,9 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
+        if let evt = body["evt"] as? String { Diagnostics.shared.note("page event \(evt), mode \(body["mode"] as? String ?? "")"); return }
         if let fs = body["fs"] as? Bool {
+            Diagnostics.shared.note("page says full screen = \(fs)")
             if fs { tab?.videoWentFullscreen() } else { DownloadOverlay.removeAll() }
             return
         }
@@ -114,6 +116,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         fullscreenObserver = webView.observe(\.fullscreenState, options: [.new]) { [weak self] wv, _ in
             let inFS = wv.fullscreenState == .inFullscreen
             Task { @MainActor in
+                Diagnostics.shared.note("web view full screen state \(wv.fullscreenState.rawValue)")
                 guard let self = self else { return }
                 if inFS { self.videoWentFullscreen() } else { DownloadOverlay.removeAll() }
             }
@@ -311,7 +314,9 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
           return 0;
         })()
         """
-        webView.evaluateJavaScript(js, completionHandler: nil)
+        webView.evaluateJavaScript(js) { result, error in
+            Diagnostics.shared.note("Picture in Picture requested for the page video: \(result.map { "\($0)" } ?? "no result") \(error?.localizedDescription ?? "")")
+        }
     }
 
     /// Saves the video the page is playing at the best quality it offers.
