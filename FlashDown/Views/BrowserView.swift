@@ -87,9 +87,17 @@ struct BrowserScreen: View {
                     .padding(.trailing, settings.fillStrip ? 0 : strip)
                     .padding(.top, hidden ? 0 : band)
                 // With the bars tucked away, tapping the very top edge scrolls back up to them.
+                // The strip stops short of the small address bar, so the two never compete for a tap.
                 if hidden {
-                    Color.clear.contentShape(Rectangle()).frame(height: 26)
-                        .onTapGesture { tab.scrollToTop() }
+                    GeometryReader { geo in
+                        let gap = min(170, geo.size.width - 24) + 32
+                        HStack(spacing: 0) {
+                            Color.clear.contentShape(Rectangle()).onTapGesture { tab.scrollToTop() }
+                            Color.clear.frame(width: gap).allowsHitTesting(false)
+                            Color.clear.contentShape(Rectangle()).onTapGesture { tab.scrollToTop() }
+                        }
+                    }
+                    .frame(height: 26)
                 }
                 // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
                 // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
