@@ -283,9 +283,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
             webView.closeAllMediaPresentations { }
             return
         }
-        for delay in [0.3, 0.7, 1.2, 2.0] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                DownloadOverlay.attachTopmost(force: delay == 2.0) { [weak self] in self?.downloadCurrentVideo() }
+        // Try every tenth of a second so the button is there the moment the player is; the last try goes on whatever is topmost.
+        let probe: (@escaping (Bool) -> Void) -> Void = { [weak self] done in
+            self?.webView.requestMediaPlaybackState { done($0 == .playing) }
+        }
+        for step in 1...20 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + Double(step) * 0.1) { [weak self] in
+                DownloadOverlay.attachTopmost(force: step == 20, probe: probe) { [weak self] in self?.downloadCurrentVideo() }
             }
         }
     }

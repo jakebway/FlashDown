@@ -446,7 +446,8 @@ enum DownloadOverlay {
     /// Finds the window that is showing a full-screen video (WebKit may use its own window) and attaches the button there.
     /// `force` is for the last attempt after the page reported full screen: if the player can't be recognised by name,
     /// the button goes on whatever is topmost anyway.
-    static func attachTopmost(force: Bool = false, action: @escaping () -> Void) {
+    static func attachTopmost(force: Bool = false, probe: @escaping (@escaping (Bool) -> Void) -> Void = { $0(false) },
+                              action: @escaping () -> Void) {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }.filter { !$0.isHidden && $0.alpha > 0 }
         let main = windows.first(where: { $0.isKeyWindow }) ?? windows.first
@@ -454,9 +455,9 @@ enum DownloadOverlay {
            top.windowLevel.rawValue > (main?.windowLevel.rawValue ?? 0) {
             var vc = top.rootViewController
             while let next = vc?.presentedViewController { vc = next }
-            if let v = vc?.view ?? Optional(top), force || isPlayerHost(v) || vc == nil { attach(to: v, action: action, forced: force) }
+            if let v = vc?.view ?? Optional(top), force || isPlayerHost(v) || vc == nil { attach(to: v, action: action, forced: force, probe: probe) }
         } else if let host = Presenter.top(), !(host is FDPlayerViewController), force || isPlayerHost(host.view) {
-            attach(to: host.view, action: action, forced: force)
+            attach(to: host.view, action: action, forced: force, probe: probe)
         }
     }
 
@@ -493,8 +494,9 @@ enum DownloadOverlay {
         b.configuration = cfg
     }
 
-    static func attach(to view: UIView, action: @escaping () -> Void, forced: Bool = false) {
-        if let old = view.viewWithTag(tag) { old.alpha = 1; view.bringSubviewToFront(old); return }
+    static func attach(to view: UIView, action: @escaping () -> Void, forced: Bool = false,
+                       probe: @escaping (@escaping (Bool) -> Void) -> Void = { $0(false) }) {
+        if let old = view.viewWithTag(tag) { view.bringSubviewToFront(old); return }
         let b = UIButton(type: .system)
         b.tag = tag
         style(b, done: false)
@@ -505,22 +507,55 @@ enum DownloadOverlay {
             style(b, done: true)
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { style(b, done: false) }
         }, for: .touchUpInside)
+        b.alpha = 0
         view.addSubview(b)
-        Sync(button: b, host: view, forced: forced).start()
+        Sync(button: b, host: view, forced: forced, probe: probe).start()
     }
 
-    /// Keeps the button sitting in the player's own top control row, and fading in and out with those controls.
+    /// Keeps the button in the player's top row, right after its own buttons, and fading in and out with its controls.
+    /// The player's controls can't always be read, so when they can't, the button follows the same rules the player
+    /// does: a tap shows or hides the controls, and they hide by themselves a few seconds into playback.
     @MainActor
-    final class Sync {
-        weak var button: UIButton?
-        weak var host: UIView?
-        private var timer: Timer?
+    final class Sync: NSObject, UIGestureRecognizerDelegate {
+        private weak var button: UIButton?
+        private weak var host: UIView?
         private let forced: Bool
-        init(button: UIButton, host: UIView, forced: Bool) { self.button = button; self.host = host; self.forced = forced }
+        private let probe: (@escaping (Bool) -> Void) -> Void
+        private var timer: Timer?
+        private var tap: UITapGestureRecognizer?
+        private var visible = true
+        private var shownAt = Date()
+        private var playing = false
+        private var ticks = 0
+
+        init(button: UIButton, host: UIView, forced: Bool, probe: @escaping (@escaping (Bool) -> Void) -> Void) {
+            self.button = button; self.host = host; self.forced = forced; self.probe = probe
+        }
 
         func start() {
+            if let window = (host as? UIWindow) ?? host?.window {
+                let t = UITapGestureRecognizer(target: self, action: #selector(tapped(_:)))
+                t.cancelsTouchesInView = false
+                t.delegate = self
+                window.addGestureRecognizer(t)
+                tap = t
+            }
             tick()
             timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+        }
+
+        @objc private func tapped(_ g: UITapGestureRecognizer) {
+            guard let b = button, !b.frame.contains(g.location(in: b.superview)) else { return }
+            visible.toggle()
+            shownAt = Date()
+        }
+
+        nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
+
+        private func stop() {
+            timer?.invalidate()
+            if let t = tap { t.view?.removeGestureRecognizer(t) }
+            button?.removeFromSuperview()
         }
 
         private func effectiveAlpha(_ v: UIView, upTo host: UIView) -> CGFloat {
@@ -534,59 +569,55 @@ enum DownloadOverlay {
             return a
         }
 
-        /// Every visible button-like control in the player, with its frame in the host's coordinates.
-        private func controls(in host: UIView, excluding b: UIView) -> [(UIView, CGRect)] {
+        /// Every visible button-like control under `root`, with its frame in the host's coordinates.
+        private func controls(under root: UIView, in host: UIView, excluding b: UIView) -> [(UIView, CGRect)] {
             var out = [(UIView, CGRect)]()
             func walk(_ v: UIView) {
                 for s in v.subviews where s !== b {
                     let r = s.convert(s.bounds, to: host)
                     let name = String(describing: type(of: s))
                     if (s is UIControl || name.contains("Button")), !s.isHidden,
-                       r.width >= 28, r.width <= 140, r.height >= 28, r.height <= 140 { out.append((s, r)) }
+                       r.width >= 28, r.width <= 90, r.height >= 28, r.height <= 90 { out.append((s, r)) }
                     walk(s)
                 }
             }
-            walk(host)
+            walk(root)
             return out
         }
 
         private func tick() {
-            guard let b = button, let host = host, b.superview != nil, host.window != nil else {
-                button?.removeFromSuperview(); timer?.invalidate(); return
-            }
-            if !forced && !DownloadOverlay.isPlayerHost(host) && !(host is UIWindow) {
-                b.removeFromSuperview(); timer?.invalidate(); return
-            }
+            guard let b = button, let host = host, b.superview != nil, host.window != nil || host is UIWindow else { stop(); return }
+            if !forced && !DownloadOverlay.isPlayerHost(host) && !(host is UIWindow) { stop(); return }
             host.bringSubviewToFront(b)
-            let all = controls(in: host, excluding: b)
-            let w = host.bounds.width, h = host.bounds.height
-            // Best home: the top row, right after the player's own buttons (close, more) and in the same style.
-            let topRow = all.filter { $0.1.minY < h * 0.3 && $0.1.width <= 90 }.sorted { $0.1.minX < $1.1.minX }
-            if let first = topRow.first, first.1.midX < w * 0.5 {
+            ticks += 1
+            if ticks % 5 == 1 {
+                probe { [weak self] now in
+                    guard let self = self else { return }
+                    if now && !self.playing { self.shownAt = Date() }
+                    self.playing = now
+                }
+            }
+
+            let root: UIView = (host as? UIWindow) ?? host.window ?? host
+            let topRow = controls(under: root, in: host, excluding: b)
+                .filter { $0.1.minY < host.bounds.height * 0.3 && $0.1.midX < host.bounds.width * 0.5 }
+                .sorted { $0.1.minX < $1.1.minX }
+            if let first = topRow.first {
+                // The player's own buttons were found: sit right after them and fade exactly with them.
                 var edge = first.1.maxX
                 for next in topRow.dropFirst() where abs(next.1.minY - first.1.minY) < 14 && next.1.minX - edge < 24 { edge = next.1.maxX }
-                let side = first.1.height
-                b.frame = CGRect(x: edge + 12, y: first.1.minY, width: side, height: side)
-                follow(first.0, in: host)
-            } else if let ref = all.filter({ $0.1.midX > w * 0.6 && $0.1.midY > h * 0.55 && $0.1.width <= 90 }).min(by: { $0.1.minX < $1.1.minX }) {
-                // Otherwise beside the player's bottom-right button (playback speed).
-                let side = ref.1.height
-                b.frame = CGRect(x: ref.1.minX - 12 - side, y: ref.1.minY, width: side, height: side)
-                follow(ref.0, in: host)
+                b.frame = CGRect(x: edge + 12, y: first.1.minY, width: first.1.height, height: first.1.height)
+                let a = effectiveAlpha(first.0, upTo: root)
+                b.alpha = a
             } else {
-                // The player's controls couldn't be found: stay put in the top corner so it is still reachable.
-                b.frame = CGRect(x: w - 52 - 16, y: host.safeAreaInsets.top + 12, width: 52, height: 52)
-                b.alpha = 1
-                b.isUserInteractionEnabled = true
+                // Not readable: use the player's usual layout (close and more on the left, 44 pt round) and its show/hide rules.
+                let inset = host.safeAreaInsets
+                b.frame = CGRect(x: inset.left + 136, y: inset.top > 10 ? inset.top : 26, width: 44, height: 44)
+                if playing && visible && Date().timeIntervalSince(shownAt) > 4 { visible = false }
+                let target: CGFloat = visible ? 1 : 0
+                b.alpha += (target - b.alpha) * 0.5
             }
-        }
-
-        /// Fade with the player's own controls: whenever they hide, so does the button.
-        private func follow(_ reference: UIView, in host: UIView) {
-            guard let b = button else { return }
-            let a = effectiveAlpha(reference, upTo: host)
-            b.alpha = a
-            b.isUserInteractionEnabled = a > 0.4
+            b.isUserInteractionEnabled = b.alpha > 0.4
         }
     }
 }
