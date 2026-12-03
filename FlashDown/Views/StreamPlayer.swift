@@ -335,7 +335,13 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.5, execute: w)
     }
 
+    /// The page tab this video came from, so it can carry on there after this player closes.
+    weak var sourceTab: BrowserTab?
+
     private func closeTapped() {
+        let time = player.currentTime().seconds
+        let wasPlaying = player.timeControlStatus != .paused
+        defer { sourceTab?.resumeInPage(time: time, play: wasPlaying) }
         if pip?.isPictureInPictureActive == true { pip?.stopPictureInPicture() }
         teardown()
         dismiss(animated: true)

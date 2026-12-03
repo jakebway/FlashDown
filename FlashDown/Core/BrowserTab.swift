@@ -24,7 +24,7 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
         if let fs = body["fs"] as? Bool {
-            if fs { tab?.videoWentFullscreen() } else { DownloadOverlay.removeAll() }
+            if fs { tab?.videoWentFullscreen(time: (body["t"] as? Double) ?? 0) } else { DownloadOverlay.removeAll() }
             return
         }
         guard let u = body["url"] as? String else { return }
@@ -276,8 +276,36 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
     }
 
-    /// A page video went native full screen: add FlashDown's Download button on top of it.
-    func videoWentFullscreen() {
+    /// The person pressed a page's full-screen button. When the video's address is known it plays in FlashDown's own
+    /// player (which has the Download button); otherwise the page's player stays and gets a Download button on top.
+    func videoWentFullscreen(time: Double = 0) {
+        // Our player is already up: the page's own full-screen player must not cover it.
+        if AppState.shared.hasActiveStream {
+            webView.closeAllMediaPresentations { }
+            return
+        }
+        if let m = media.first(where: { $0.kind == .hls }) ?? media.last(where: { $0.kind == .video }),
+           let u = URL(string: m.url) {
+            setMediaSuspended(true)
+            webView.closeAllMediaPresentations { [weak self] in
+                Task { @MainActor in
+                    guard let self = self else { return }
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    self.requestHeaders(for: u) { headers in
+                        Task { @MainActor in
+                            AppState.shared.play(u, title: MediaActions.title(m), headers: headers, start: time)
+                            AppState.shared.activeStream?.sourceTab = self
+                            // WebKit can finish opening its own player a moment late; keep closing it so ours stays on top.
+                            for _ in 0..<4 {
+                                try? await Task.sleep(nanoseconds: 300_000_000)
+                                self.webView.closeAllMediaPresentations { }
+                            }
+                        }
+                    }
+                }
+            }
+            return
+        }
         for delay in [0.3, 0.7, 1.2, 2.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
@@ -316,6 +344,14 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     /// On: nothing in the page plays or goes full screen. Off: the page is back to normal.
+    /// Our player was closed: the page's own video carries on from where ours got to.
+    func resumeInPage(time: Double, play: Bool) {
+        guard time.isFinite else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
+            self?.webView.evaluateJavaScript("window.postMessage('__fdResume:\(time):\(play ? 1 : 0)','*')", completionHandler: nil)
+        }
+    }
+
     func setMediaSuspended(_ on: Bool) {
         mediaSuspended = on
         if on { webView.pauseAllMediaPlayback { } }
