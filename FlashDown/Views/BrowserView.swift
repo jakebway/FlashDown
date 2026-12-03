@@ -125,7 +125,7 @@ struct BrowserScreen: View {
                     Spacer()
                     HStack {
                         Spacer(minLength: 0)
-                        if !hidden {
+                        if !hidden && keyboard == 0 && !store.addressFocused {
                             bottomBar.transition(.move(edge: .trailing).combined(with: .opacity))
                         }
                     }
@@ -335,7 +335,8 @@ struct AddressBar: View {
         .modifier(GlassPill())
         .overlay {
             if compact {
-                Color.clear.contentShape(Capsule()).onTapGesture {
+                // The pill stays small, but the area that answers a tap reaches past it on every side.
+                Color.clear.padding(.horizontal, -16).padding(.vertical, -12).contentShape(Rectangle()).onTapGesture {
                     tab.scrollToTop()
                     // Once the bar is back at full size, put the cursor in it ready to type.
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true }
