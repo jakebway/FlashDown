@@ -442,7 +442,7 @@ struct SettingsView: View {
                     Picker("Search engine", selection: $settings.engine) {
                         ForEach(SearchEngine.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Text("Scroll down and the bars tuck away; scroll up, tap the small pill, or reach the top to bring them back. If the page's right edge hides behind the iPhone Duo's status area, turn off \"Page fills the whole screen\". Blocked \(store.blockedTotal) pop-ups and redirects so far.")
+                    Text("The bars show only at the top of a page: scroll down and they tuck away; scroll to the top, tap the very top edge, or tap the small pill to bring them back. If the page's right edge hides behind the iPhone Duo's status area, turn off \"Page fills the whole screen\". Blocked \(store.blockedTotal) pop-ups and redirects so far.")
                         .font(.footnote).foregroundStyle(Theme.secondary)
                 } header: { Text("Browser") }
                 .listRowBackground(Theme.card)

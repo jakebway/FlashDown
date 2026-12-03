@@ -66,8 +66,6 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     var videoTapAt = Date.distantPast
     /// True while the page's media is held paused for our player. Cleared whenever our player is not up.
     var mediaSuspended = false
-    private var travel: CGFloat = 0
-    private var lastOffset: CGFloat = 0
     private var lastToggle = Date.distantPast
 
     private var observers: [NSKeyValueObservation] = []
@@ -154,27 +152,26 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         ]
     }
 
-    /// Scrolling down tucks the bars away, scrolling up (or reaching the top) brings them back.
+    /// The bars show only at the very top of the page: scrolling away tucks them, reaching the top brings them back.
     private func scrolled(_ sv: UIScrollView) {
         let y = sv.contentOffset.y
-        let delta = y - lastOffset
-        lastOffset = y
         guard sv.isDragging || sv.isDecelerating else { return }
-        let maxY = sv.contentSize.height - sv.bounds.height
         if y <= 0 { setChrome(hidden: false); return }
-        if y > maxY { return }                                  // bouncing at the bottom
-        if Date().timeIntervalSince(lastToggle) < 0.2 { return }   // the page is still re-laying out
-        if delta * travel < 0 { travel = 0 }
-        travel += delta
-        if travel > 10 && y > 40 { setChrome(hidden: true) }
-        else if travel < -24 { setChrome(hidden: false) }
+        if y > sv.contentSize.height - sv.bounds.height { return }   // bouncing at the bottom
+        if y > 40, Date().timeIntervalSince(lastToggle) > 0.2 { setChrome(hidden: true) }   // not while the page re-lays out
     }
 
     func setChrome(hidden: Bool) {
-        travel = 0
         guard chromeHidden != hidden else { return }
         chromeHidden = hidden
         lastToggle = Date()
+    }
+
+    /// Scrolls to the top of the page, where the bars are.
+    func scrollToTop() {
+        setChrome(hidden: false)
+        let sv = webView.scrollView
+        sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), animated: true)
     }
 
     @objc private func touched(_ g: UIGestureRecognizer) {
