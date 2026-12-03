@@ -192,6 +192,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     // MARK: Going places
 
+    /// Brings a tab back from the previous run, with its back/forward list; falls back to the plain address if WebKit can't.
+    func restore(_ state: Data, fallbackURL: String?) {
+        webView.interactionState = state
+        if webView.url == nil, let u = fallbackURL { load(u) }
+    }
+
     func load(_ input: String) {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }

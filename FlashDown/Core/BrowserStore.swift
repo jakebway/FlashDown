@@ -66,6 +66,7 @@ final class BrowserStore: ObservableObject {
             try? AVAudioSession.sharedInstance().setActive(true)
             Task { @MainActor in
                 Diagnostics.shared.note("app leaving the foreground")
+                self?.saveSession()
                 self?.current?.startPictureInPicture()
             }
         }
@@ -76,23 +77,22 @@ final class BrowserStore: ObservableObject {
         if started { return }
         started = true
         await Shield.shared.prepare()
-        let saved = UserDefaults.standard.stringArray(forKey: "fd.tabs") ?? []
-        if saved.isEmpty {
-            newTab(url: AppSettings.shared.homeURL)
+        if let data = try? Data(contentsOf: sessionURL), let session = try? JSONDecoder().decode(Session.self, from: data), !session.tabs.isEmpty {
+            for saved in session.tabs { newTab(url: saved.url, select: false, restoring: saved.state) }
+            currentID = tabs[min(session.selected, tabs.count - 1)].id
         } else {
-            for u in saved { newTab(url: u, select: false) }
-            currentID = tabs.first?.id
+            newTab(url: AppSettings.shared.homeURL)
         }
         ready = true
     }
 
     @discardableResult
-    func newTab(url: String? = nil, privateMode: Bool = false, select: Bool = true) -> BrowserTab {
+    func newTab(url: String? = nil, privateMode: Bool = false, select: Bool = true, restoring state: Data? = nil) -> BrowserTab {
         current?.takeSnapshot()
         let tab = BrowserTab(isPrivate: privateMode, store: self)
         tabs.append(tab)
         if select || currentID == nil { currentID = tab.id }
-        tab.load(url ?? AppSettings.shared.homeURL)
+        if let state = state { tab.restore(state, fallbackURL: url) } else { tab.load(url ?? AppSettings.shared.homeURL) }
         persist()
         return tab
     }
@@ -100,6 +100,7 @@ final class BrowserStore: ObservableObject {
     func select(_ tab: BrowserTab) {
         current?.takeSnapshot()
         currentID = tab.id
+        persist()
     }
 
     func close(_ tab: BrowserTab) {
@@ -118,9 +119,37 @@ final class BrowserStore: ObservableObject {
         newTab()
     }
 
+    // MARK: Remembering the open tabs (like Safari and Chrome do)
+
+    /// A tab as saved: its address and WebKit's own record of it, which holds the whole back/forward list and scroll position.
+    private struct SavedTab: Codable { var url: String; var state: Data? }
+    private struct Session: Codable { var tabs: [SavedTab]; var selected: Int }
+    private var sessionURL: URL { Paths.support.appendingPathComponent("tabs.json") }
+    private var pendingSave: Task<Void, Never>?
+
+    /// Saves the open tabs a moment from now (page loads fire this often); private tabs are never saved.
     func persist() {
-        let urls = tabs.filter { !$0.isPrivate }.compactMap { $0.url?.absoluteString }
-        UserDefaults.standard.set(urls, forKey: "fd.tabs")
+        pendingSave?.cancel()
+        pendingSave = Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            if !Task.isCancelled { saveSession() }
+        }
+    }
+
+    /// Saves the open tabs right now (the app is leaving the foreground and may be closed for good).
+    func saveSession() {
+        pendingSave?.cancel()
+        guard ready else { return }
+        let normal = tabs.filter { !$0.isPrivate }
+        let saved = normal.compactMap { tab -> SavedTab? in
+            guard let url = (tab.url ?? tab.webView.url)?.absoluteString else { return nil }
+            return SavedTab(url: url, state: tab.webView.interactionState as? Data)
+        }
+        guard !saved.isEmpty else { return }
+        let selected = normal.firstIndex { $0.id == currentID } ?? 0
+        if let data = try? JSONEncoder().encode(Session(tabs: saved, selected: min(selected, max(0, saved.count - 1)))) {
+            try? data.write(to: sessionURL, options: .atomic)
+        }
     }
 
     func recordVisit(title: String, url: URL) {
