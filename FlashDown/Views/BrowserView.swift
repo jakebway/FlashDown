@@ -76,8 +76,8 @@ struct BrowserScreen: View {
     /// even when held upright, so go by width as well as by orientation.
     private func statusClear(width: CGFloat) -> CGFloat {
         // Only the camera cutout is left in the corner now that the status widget is hidden.
-        if cameraGuard > 0 { return cameraGuard + 12 }
-        return 12
+        if cameraGuard > 0 { return cameraGuard + 16 }
+        return 16
     }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
     private var pillVisible: Bool { (pillOverride ?? !hidden) && keyboard == 0 && !store.addressFocused }
@@ -108,13 +108,13 @@ struct BrowserScreen: View {
                     // Run right up to the camera / status widget, leaving the same gap there as on the left.
                     let right = statusClear(width: geo.size.width)
                     // On a wide (unfolded) screen the bar stays a comfortable width, centred, like Safari's on iPad.
-                    let full = min(max(140, geo.size.width - 12 - right), 560)
+                    let full = min(max(140, geo.size.width - 16 - right), 560)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, geo.size.width - 24) : full, onTabs: { showTabs = true })
                         Spacer(minLength: 0)
                     }
-                    .padding(.leading, 12).padding(.trailing, hidden ? 12 : right)
+                    .padding(.leading, 16).padding(.trailing, hidden ? 16 : right)
                     .padding(.top, hidden ? max(4, (topInset - 24) / 2) : max(5, (topInset - 40) / 2))
                 }
                 .frame(height: band)
