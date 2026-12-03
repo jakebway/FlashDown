@@ -107,7 +107,8 @@ struct BrowserScreen: View {
                 GeometryReader { geo in
                     // Run right up to the camera / status widget, leaving the same gap there as on the left.
                     let right = statusClear(width: geo.size.width)
-                    let full = max(140, geo.size.width - 12 - right)
+                    // On a wide (unfolded) screen the bar stays a comfortable width, centred, like Safari's on iPad.
+                    let full = min(max(140, geo.size.width - 12 - right), 560)
                     HStack(spacing: 0) {
                         Spacer(minLength: 0)
                         AddressBar(tab: tab, compact: hidden, width: hidden ? min(170, geo.size.width - 24) : full, onTabs: { showTabs = true })
