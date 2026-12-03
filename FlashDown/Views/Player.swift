@@ -449,7 +449,9 @@ enum DownloadOverlay {
     static func attachTopmost(force: Bool = false, probe: @escaping (@escaping (Bool) -> Void) -> Void = { $0(false) },
                               action: @escaping () -> Void) {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap { $0.windows }.filter { !$0.isHidden && $0.alpha > 0 }
+            .flatMap { $0.windows }
+            .filter { !$0.isHidden && $0.alpha > 0 && !String(describing: type(of: $0)).contains("TextEffects") }
+        Diagnostics.shared.note("windows: " + windows.map { "\(type(of: $0)) level \(Int($0.windowLevel.rawValue))" }.joined(separator: ", "))
         let main = windows.first(where: { $0.isKeyWindow }) ?? windows.first
         if let top = windows.max(by: { $0.windowLevel.rawValue < $1.windowLevel.rawValue }), top !== main,
            top.windowLevel.rawValue > (main?.windowLevel.rawValue ?? 0) {
@@ -543,7 +545,8 @@ enum DownloadOverlay {
                 tap = t
             }
             tick()
-            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { [weak self] _ in Task { @MainActor in self?.tick() } }
+            // The timer keeps this object alive; `stop()` ends the timer and so releases it.
+            timer = Timer.scheduledTimer(withTimeInterval: 0.1, repeats: true) { _ in Task { @MainActor in self.tick() } }
         }
 
         @objc private func tapped(_ g: UITapGestureRecognizer) {
