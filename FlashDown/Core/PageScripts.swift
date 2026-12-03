@@ -124,13 +124,16 @@ enum PageScripts {
           }
         } catch (e) {}
       }, 1000);
-      // Tell the app when a video goes native full screen, so it can add its Download button there.
-      document.addEventListener('webkitbeginfullscreen', function() {
-        try { window.webkit.messageHandlers.fdMedia.postMessage({fs: true}); } catch (e) {}
-      }, true);
-      document.addEventListener('webkitendfullscreen', function() {
-        try { window.webkit.messageHandlers.fdMedia.postMessage({fs: false}); } catch (e) {}
-      }, true);
+      // Tell the app when a video goes full screen (native player or the page's own), so it can add its Download button.
+      function inFullscreen(ev) {
+        var v = ev.target, mode = v && v.webkitPresentationMode;
+        return ev.type === 'webkitbeginfullscreen' || mode === 'fullscreen' || !!(document.fullscreenElement || document.webkitFullscreenElement);
+      }
+      ['webkitbeginfullscreen', 'webkitendfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange', 'webkitfullscreenchange'].forEach(function(type) {
+        document.addEventListener(type, function(ev) {
+          try { window.webkit.messageHandlers.fdMedia.postMessage({fs: inFullscreen(ev)}); } catch (e) {}
+        }, true);
+      });
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
         try {

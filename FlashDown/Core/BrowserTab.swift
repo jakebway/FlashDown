@@ -114,10 +114,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         fullscreenObserver = webView.observe(\.fullscreenState, options: [.new]) { [weak self] wv, _ in
             let inFS = wv.fullscreenState == .inFullscreen
             Task { @MainActor in
-                guard let self = self, inFS else { return }
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                guard let host = Presenter.top(), !(host is FDPlayerViewController) else { return }
-                DownloadOverlay.attach(to: host.view) { [weak self] in self?.downloadCurrentVideo() }
+                guard let self = self else { return }
+                if inFS { self.videoWentFullscreen() } else { DownloadOverlay.removeAll() }
             }
         }
         webView.navigationDelegate = self
@@ -280,7 +278,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// A page video went native full screen: add FlashDown's Download button on top of it.
     func videoWentFullscreen() {
-        for delay in [0.4, 1.0, 2.0] {
+        for delay in [0.3, 0.7, 1.2, 2.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
             }
