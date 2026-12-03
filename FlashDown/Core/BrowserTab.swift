@@ -23,7 +23,13 @@ final class MediaMessageHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let body = message.body as? [String: Any] else { return }
         if (body["tap"] as? Bool) == true { tab?.videoTapAt = Date(); return }
-        if let evt = body["evt"] as? String { Diagnostics.shared.note("page event \(evt), mode \(body["mode"] as? String ?? "")"); return }
+        if let evt = body["evt"] as? String {
+            Diagnostics.shared.note("page event \(evt), mode \(body["mode"] as? String ?? "")")
+            if body["mode"] as? String == "picture-in-picture" {
+                for delay in [0.2, 0.8] { DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak tab] in tab?.keepPictureInPicturePlaying() } }
+            }
+            return
+        }
         if let fs = body["fs"] as? Bool {
             Diagnostics.shared.note("page says full screen = \(fs)")
             if fs { tab?.videoWentFullscreen() } else { DownloadOverlay.removeAll() }
@@ -339,6 +345,16 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         webView.evaluateJavaScript(js) { result, error in
             Diagnostics.shared.note("Picture in Picture requested for the page video: \(result.map { "\($0)" } ?? "no result") \(error?.localizedDescription ?? "")")
         }
+    }
+
+    /// Picture in Picture can open with the video paused; keep it playing, like YouTube does.
+    func keepPictureInPicturePlaying() {
+        webView.resumeAllMediaPlayback(completionHandler: nil)
+        webView.evaluateJavaScript("""
+        Array.prototype.forEach.call(document.querySelectorAll('video'), function(v) {
+          if (v.paused && v.webkitPresentationMode === 'picture-in-picture') { var p = v.play(); if (p && p.catch) p.catch(function() {}); }
+        })
+        """, completionHandler: nil)
     }
 
     /// Saves the video the page is playing at the best quality it offers.
