@@ -61,6 +61,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     @Published var pressed: [MediaItem]?
     /// True while the address bar and toolbar are tucked away so the page can use the whole screen.
     @Published var chromeHidden = false
+    /// True while a finger is dragging the page (published only when it changes).
+    @Published var isScrolling = false
     private var fullscreenObserver: NSKeyValueObservation?
     /// When the person last touched a video (or an ad laid over one). Choosing a video must never leave the site.
     var videoTapAt = Date.distantPast
@@ -155,6 +157,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// The bars show only at the very top of the page: scrolling away tucks them, reaching the top brings them back.
     private func scrolled(_ sv: UIScrollView) {
         let y = sv.contentOffset.y
+        if sv.isDragging != isScrolling { isScrolling = sv.isDragging }
         guard sv.isDragging || sv.isDecelerating else { return }
         if y <= 0 { setChrome(hidden: false); return }
         if y > sv.contentSize.height - sv.bounds.height { return }   // bouncing at the bottom

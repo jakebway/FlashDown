@@ -67,8 +67,8 @@ struct BrowserScreen: View {
     @State private var findText = ""
     @State private var keyboard: CGFloat = 0
     @State private var quality: VariantChoice?
-    /// nil: the side pill follows the page (shown at the top). true: swiped in while hidden. false: swiped away.
-    @State private var pillOverride: Bool?
+    /// The side pill was swiped in while the page is scrolled down; it goes away again when scrolling resumes.
+    @State private var pulledIn = false
 
     /// The address bubble shares the status-bar row (the left and middle of it are empty), so the page starts right under it.
     private var band: CGFloat { max(topInset, 50) }
@@ -80,7 +80,7 @@ struct BrowserScreen: View {
         return 16
     }
     private var hidden: Bool { tab.chromeHidden && settings.autoHideBars && !finding }
-    private var pillVisible: Bool { (pillOverride ?? !hidden) && keyboard == 0 && !store.addressFocused }
+    private var pillVisible: Bool { (pulledIn || !hidden) && keyboard == 0 && !store.addressFocused }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -139,9 +139,6 @@ struct BrowserScreen: View {
                         Spacer(minLength: 0)
                         if pillVisible {
                             bottomBar.transition(.move(edge: .trailing).combined(with: .opacity))
-                                .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { v in
-                                    if v.translation.width > 30, abs(v.translation.width) > abs(v.translation.height) { pillOverride = false }
-                                })
                         }
                     }
                 }
@@ -155,16 +152,18 @@ struct BrowserScreen: View {
                             Spacer()
                             Color.clear.frame(width: 28, height: 340).contentShape(Rectangle())
                                 .gesture(DragGesture(minimumDistance: 12).onChanged { v in
-                                    if v.translation.width < -24 { pillOverride = true }
+                                    if v.translation.width < -24 { pulledIn = true }
                                 })
                         }
                     }
                     .padding(.bottom, 14 + bottomInset)
                 }
             }
-            .onChange(of: hidden) { _, _ in pillOverride = nil }
+            .onChange(of: hidden) { _, _ in pulledIn = false }
+            .onChange(of: tab.isScrolling) { _, now in if now { pulledIn = false } }
         }
         .animation(.easeOut(duration: 0.14), value: hidden)
+        .animation(.easeOut(duration: 0.14), value: pillVisible)
         // The keyboard floats over the page instead of resizing the layout, so the find bar rides on top of it.
         .overlay(alignment: .bottom) {
             if finding { findBar.padding(.bottom, keyboard > 0 ? keyboard : 60 + bottomInset) }
