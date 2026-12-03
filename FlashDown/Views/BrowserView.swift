@@ -102,6 +102,11 @@ struct BrowserScreen: View {
                     }
                     .frame(height: 26)
                 }
+                // While typing an address, tapping the empty space beside the suggestions puts the keyboard and suggestions away.
+                if store.addressFocused {
+                    Color.black.opacity(0.001).contentShape(Rectangle())
+                        .onTapGesture { UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil) }
+                }
                 // The address bubble floats over the top. When the bars tuck away it shrinks to a small pill at the top centre.
                 // One bubble that morphs between the full address bar and the small pill, on the same curve as the bottom pill.
                 GeometryReader { geo in
