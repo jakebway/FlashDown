@@ -114,6 +114,45 @@ enum PageScripts {
         } catch (x) {}
       }
       ['pointerdown', 'touchstart', 'click'].forEach(function(t) { document.addEventListener(t, clearGhosts, {capture: true, passive: false}); });
+      // "Ad blocker detected" walls: a notice laid over the page asking for the blocker to be turned off. Remove it, its
+      // dimmed backdrop, and give the page its scrolling back.
+      var wallText = /ad[\s-]?block(er)?s?[\s\S]{0,120}(detect|disable|turn (it )?off|white-?list|allow)|(disable|turn off|white-?list|pause)[\s\S]{0,80}ad[\s-]?block|chpadblock/i;
+      function clearWall() {
+        try {
+          if (window !== window.top || !document.body) return;
+          var found = false, list = document.querySelectorAll('body > *, [class*=adblock i], [id*=adblock i], [class*=chp i], [id*=chp i], [class*=modal i], [class*=popup i], [class*=overlay i], [role=dialog], dialog');
+          for (var i = 0; i < list.length; i++) {
+            var w = list[i], pos = getComputedStyle(w).position;
+            if (pos !== 'fixed' && pos !== 'absolute') continue;
+            var t = w.innerText || '';
+            if (!t || t.length > 700 || !wallText.test(t)) continue;
+            var top = w;
+            for (var p = w.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
+              var ps = getComputedStyle(p).position;
+              if (ps === 'fixed' || ps === 'absolute') top = p;
+            }
+            top.style.setProperty('display', 'none', 'important');
+            // The dimmed layer behind it is usually a see-through-to-dark sibling with no text of its own.
+            var sibs = top.parentElement ? top.parentElement.children : [];
+            for (var j = 0; j < sibs.length; j++) {
+              var b = sibs[j], r = b.getBoundingClientRect();
+              if (b !== top && getComputedStyle(b).position === 'fixed' && r.width >= window.innerWidth * 0.9 && r.height >= window.innerHeight * 0.9 && !(b.innerText || '').trim())
+                b.style.setProperty('display', 'none', 'important');
+            }
+            found = true;
+          }
+          if (found) {
+            [document.documentElement, document.body].forEach(function(n) {
+              n.style.setProperty('overflow', 'auto', 'important');
+              n.style.setProperty('position', 'static', 'important');
+            });
+          }
+        } catch (x) {}
+      }
+      var wallTimer = null;
+      function soon() { if (!wallTimer) wallTimer = setTimeout(function() { wallTimer = null; clearWall(); }, 400); }
+      try { new MutationObserver(soon).observe(document, {childList: true, subtree: true}); } catch (x) {}
+      [1000, 2500, 5000].forEach(function(ms) { setTimeout(clearWall, ms); });
       // Pages that load their video natively (no fetch or XHR) still show up in the resource timeline.
       var seenResources = 0;
       setInterval(function() {
