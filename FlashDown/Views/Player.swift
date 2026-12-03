@@ -552,6 +552,20 @@ enum DownloadOverlay {
 
         nonisolated func gestureRecognizer(_ g: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
+        /// Temporary: copies the player's view tree to the clipboard so its real button names and fade can be read.
+        private static func copyHierarchy(of root: UIView) {
+            var lines = ["FlashDown player tree"]
+            func walk(_ v: UIView, _ depth: Int) {
+                guard depth < 14, lines.count < 160 else { return }
+                let r = v.convert(v.bounds, to: root)
+                let a = v.layer.presentation()?.opacity ?? Float(v.alpha)
+                lines.append(String(repeating: " ", count: depth) + "\(type(of: v)) x\(Int(r.minX)) y\(Int(r.minY)) w\(Int(r.width)) h\(Int(r.height)) a\(String(format: "%.2f", a))\(v.isHidden ? " hidden" : "")")
+                v.subviews.forEach { walk($0, depth + 1) }
+            }
+            walk(root, 0)
+            UIPasteboard.general.string = lines.joined(separator: "\n")
+        }
+
         private func stop() {
             timer?.invalidate()
             if let t = tap { t.view?.removeGestureRecognizer(t) }
@@ -599,6 +613,7 @@ enum DownloadOverlay {
             }
 
             let root: UIView = (host as? UIWindow) ?? host.window ?? host
+            if ticks == 15 { Self.copyHierarchy(of: root) }
             let topRow = controls(under: root, in: host, excluding: b)
                 .filter { $0.1.minY < host.bounds.height * 0.3 && $0.1.midX < host.bounds.width * 0.5 }
                 .sorted { $0.1.minX < $1.1.minX }
