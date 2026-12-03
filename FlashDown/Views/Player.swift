@@ -557,18 +557,19 @@ enum DownloadOverlay {
             host.bringSubviewToFront(b)
             let all = controls(in: host, excluding: b)
             let w = host.bounds.width, h = host.bounds.height
-            // Best home: a round button to the left of the player's own bottom-right button (playback speed), same size.
-            let lowerRight = all.filter { $0.1.midX > w * 0.6 && $0.1.midY > h * 0.55 && $0.1.width <= 90 }
-            if let ref = lowerRight.min(by: { $0.1.minX < $1.1.minX }) {
+            // Best home: the top row, right after the player's own buttons (close, more) and in the same style.
+            let topRow = all.filter { $0.1.minY < h * 0.3 && $0.1.width <= 90 }.sorted { $0.1.minX < $1.1.minX }
+            if let first = topRow.first, first.1.midX < w * 0.5 {
+                var edge = first.1.maxX
+                for next in topRow.dropFirst() where abs(next.1.minY - first.1.minY) < 14 && next.1.minX - edge < 24 { edge = next.1.maxX }
+                let side = first.1.height
+                b.frame = CGRect(x: edge + 12, y: first.1.minY, width: side, height: side)
+                follow(first.0, in: host)
+            } else if let ref = all.filter({ $0.1.midX > w * 0.6 && $0.1.midY > h * 0.55 && $0.1.width <= 90 }).min(by: { $0.1.minX < $1.1.minX }) {
+                // Otherwise beside the player's bottom-right button (playback speed).
                 let side = ref.1.height
                 b.frame = CGRect(x: ref.1.minX - 12 - side, y: ref.1.minY, width: side, height: side)
                 follow(ref.0, in: host)
-            } else if let first = all.filter({ $0.1.minY < h * 0.3 && $0.1.midX < w * 0.5 && $0.1.width <= 90 }).min(by: { $0.1.minX < $1.1.minX }) {
-                // Otherwise sit beside the buttons in the top row.
-                let row = all.filter { abs($0.1.minY - first.1.minY) < 14 && $0.1.width <= 90 }
-                let right = row.map { $0.1.maxX }.max() ?? first.1.maxX
-                b.frame = CGRect(x: right + 12, y: first.1.minY, width: first.1.height, height: first.1.height)
-                follow(first.0, in: host)
             } else {
                 // The player's controls couldn't be found: stay put in the top corner so it is still reachable.
                 b.frame = CGRect(x: w - 52 - 16, y: host.safeAreaInsets.top + 12, width: 52, height: 52)
