@@ -131,21 +131,8 @@ enum PageScripts {
       }
       ['webkitbeginfullscreen', 'webkitendfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange', 'webkitfullscreenchange'].forEach(function(type) {
         document.addEventListener(type, function(ev) {
-          var v = ev.target && ev.target.tagName === 'VIDEO' ? ev.target : document.querySelector('video');
-          try { window.webkit.messageHandlers.fdMedia.postMessage({fs: inFullscreen(ev), t: v ? (v.currentTime || 0) : 0}); } catch (e) {}
+          try { window.webkit.messageHandlers.fdMedia.postMessage({fs: inFullscreen(ev)}); } catch (e) {}
         }, true);
-      });
-      // Our player was closed: carry on in the page's own video from where it got to.
-      window.addEventListener('message', function(ev) {
-        var d = ev.data;
-        if (typeof d !== 'string' || d.indexOf('__fdResume:') !== 0) return;
-        var p = d.split(':'), t = parseFloat(p[1]), playIt = p[2] === '1';
-        document.querySelectorAll('video').forEach(function(v) {
-          var r = v.getBoundingClientRect();
-          if (((r.width < 120 || r.height < 68) && !(r.width === 0 && v.duration >= 30)) || (v.muted && v.loop)) return;
-          try { if (isFinite(t) && t > 0 && v.duration > 0) v.currentTime = t; if (playIt) v.play(); } catch (e) {}
-        });
-        for (var i = 0; i < window.frames.length; i++) { try { window.frames[i].postMessage(d, '*'); } catch (e) {} }
       });
       var pressTimer = null, px = 0, py = 0;
       function videoAt(x, y) {
