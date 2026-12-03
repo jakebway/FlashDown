@@ -69,6 +69,8 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// True while the page's media is held paused for our player. Cleared whenever our player is not up.
     var mediaSuspended = false
     private var lastToggle = Date.distantPast
+    private var seekingTop = false
+    private var reachedTop: (() -> Void)?
 
     private var observers: [NSKeyValueObservation] = []
     private var lastTouch = Date.distantPast
@@ -157,11 +159,12 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     /// The bars show only at the very top of the page: scrolling away tucks them, reaching the top brings them back.
     private func scrolled(_ sv: UIScrollView) {
         let y = sv.contentOffset.y
+        if seekingTop, y <= 0 { arrivedAtTop(); return }
         if sv.isDragging != isScrolling { isScrolling = sv.isDragging }
         guard sv.isDragging || sv.isDecelerating else { return }
         if y <= 0 { setChrome(hidden: false); return }
         if y > sv.contentSize.height - sv.bounds.height { return }   // bouncing at the bottom
-        if y > 40, Date().timeIntervalSince(lastToggle) > 0.2 { setChrome(hidden: true) }   // not while the page re-lays out
+        if y > 40, !seekingTop, Date().timeIntervalSince(lastToggle) > 0.2 { setChrome(hidden: true) }   // not while the page re-lays out
     }
 
     func setChrome(hidden: Bool) {
@@ -170,11 +173,23 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         lastToggle = Date()
     }
 
-    /// Scrolls to the top of the page, where the bars are.
-    func scrollToTop() {
-        setChrome(hidden: false)
+    /// Scrolls to the top of the page. The bars come back once it has arrived, and then `done` runs.
+    func scrollToTop(then done: (() -> Void)? = nil) {
         let sv = webView.scrollView
+        reachedTop = done
+        seekingTop = true
+        if sv.contentOffset.y <= 0 { arrivedAtTop(); return }
         sv.setContentOffset(CGPoint(x: sv.contentOffset.x, y: -sv.adjustedContentInset.top), animated: true)
+        // If the scroll gets interrupted, don't leave the bars waiting.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in if self?.seekingTop == true { self?.arrivedAtTop() } }
+    }
+
+    private func arrivedAtTop() {
+        seekingTop = false
+        setChrome(hidden: false)
+        let done = reachedTop
+        reachedTop = nil
+        done?()
     }
 
     @objc private func touched(_ g: UIGestureRecognizer) {

@@ -366,9 +366,11 @@ struct AddressBar: View {
             if compact {
                 // The pill stays small, but the area that answers a tap reaches past it on every side.
                 Color.clear.padding(.horizontal, -16).padding(.vertical, -12).contentShape(Rectangle()).onTapGesture {
-                    tab.scrollToTop()
-                    // Once the bar is back at full size, put the cursor in it ready to type.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { focused = true }
+                    // Wait until the page is at the top and the bar is full size, then put the cursor in it ready to type.
+                    tab.scrollToTop {
+                        store.addressFocused = true   // keeps the side pill from flashing in
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { focused = true }
+                    }
                 }
             }
         }
