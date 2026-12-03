@@ -1,6 +1,7 @@
 import UIKit
 import WebKit
 import AVFoundation
+import AVKit
 
 /// Gathers what is needed to debug the full-screen player and Picture in Picture, so Settings › Copy diagnostics
 /// can put it all on the clipboard in one go. Other code only calls `note` and `snapshot`.
