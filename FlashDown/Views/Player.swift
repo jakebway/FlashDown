@@ -484,8 +484,6 @@ enum DownloadOverlay {
         var cfg: UIButton.Configuration
         if #available(iOS 26.0, *) { cfg = UIButton.Configuration.glass() } else { cfg = UIButton.Configuration.filled(); cfg.baseBackgroundColor = UIColor.black.withAlphaComponent(0.55) }
         cfg.image = UIImage(systemName: done ? "checkmark.circle.fill" : "arrow.down.circle.fill")
-        cfg.title = done ? "Downloading" : nil
-        cfg.imagePadding = 6
         cfg.cornerStyle = .capsule
         cfg.baseForegroundColor = done ? UIColor(red: 0.66, green: 0.56, blue: 0.97, alpha: 1) : .white
         cfg.contentInsets = NSDirectionalEdgeInsets(top: 14, leading: 14, bottom: 14, trailing: 14)
@@ -533,17 +531,15 @@ enum DownloadOverlay {
             return a
         }
 
-        private func candidates(in host: UIView, excluding b: UIView) -> [(UIView, CGRect)] {
+        /// Every visible button-like control in the player, with its frame in the host's coordinates.
+        private func controls(in host: UIView, excluding b: UIView) -> [(UIView, CGRect)] {
             var out = [(UIView, CGRect)]()
             func walk(_ v: UIView) {
                 for s in v.subviews where s !== b {
                     let r = s.convert(s.bounds, to: host)
                     let name = String(describing: type(of: s))
                     if (s is UIControl || name.contains("Button")), !s.isHidden,
-                       r.width >= 28, r.width <= 90, r.height >= 28, r.height <= 90,
-                       r.minY < host.bounds.height * 0.3, r.midX < host.bounds.width * 0.5 {
-                        out.append((s, r))
-                    }
+                       r.width >= 28, r.width <= 140, r.height >= 28, r.height <= 140 { out.append((s, r)) }
                     walk(s)
                 }
             }
@@ -559,23 +555,34 @@ enum DownloadOverlay {
                 b.removeFromSuperview(); timer?.invalidate(); return
             }
             host.bringSubviewToFront(b)
-            let size = b.sizeThatFits(CGSize(width: 300, height: 60))
-            let found = candidates(in: host, excluding: b)
-            if let first = found.min(by: { $0.1.minX < $1.1.minX }) {
-                let row = found.filter { abs($0.1.minY - first.1.minY) < 14 }
+            let all = controls(in: host, excluding: b)
+            let w = host.bounds.width, h = host.bounds.height
+            // Best home: a round button to the left of the player's own bottom-right button (playback speed), same size.
+            let lowerRight = all.filter { $0.1.midX > w * 0.6 && $0.1.midY > h * 0.55 && $0.1.width <= 90 }
+            if let ref = lowerRight.min(by: { $0.1.minX < $1.1.minX }) {
+                let side = ref.1.height
+                b.frame = CGRect(x: ref.1.minX - 12 - side, y: ref.1.minY, width: side, height: side)
+                follow(ref.0, in: host)
+            } else if let first = all.filter({ $0.1.minY < h * 0.3 && $0.1.midX < w * 0.5 && $0.1.width <= 90 }).min(by: { $0.1.minX < $1.1.minX }) {
+                // Otherwise sit beside the buttons in the top row.
+                let row = all.filter { abs($0.1.minY - first.1.minY) < 14 && $0.1.width <= 90 }
                 let right = row.map { $0.1.maxX }.max() ?? first.1.maxX
-                let h = first.1.height
-                b.frame = CGRect(x: right + 12, y: first.1.minY, width: max(size.width, h), height: h)
-                let a = effectiveAlpha(first.0, upTo: host)
-                b.alpha = a
-                b.isUserInteractionEnabled = a > 0.4
+                b.frame = CGRect(x: right + 12, y: first.1.minY, width: first.1.height, height: first.1.height)
+                follow(first.0, in: host)
             } else {
                 // The player's controls couldn't be found: stay put in the top corner so it is still reachable.
-                let top = host.safeAreaInsets.top + 12
-                b.frame = CGRect(x: host.bounds.maxX - size.width - 16, y: top, width: size.width, height: 52)
+                b.frame = CGRect(x: w - 52 - 16, y: host.safeAreaInsets.top + 12, width: 52, height: 52)
                 b.alpha = 1
                 b.isUserInteractionEnabled = true
             }
+        }
+
+        /// Fade with the player's own controls: whenever they hide, so does the button.
+        private func follow(_ reference: UIView, in host: UIView) {
+            guard let b = button else { return }
+            let a = effectiveAlpha(reference, upTo: host)
+            b.alpha = a
+            b.isUserInteractionEnabled = a > 0.4
         }
     }
 }
