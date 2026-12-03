@@ -252,6 +252,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     // MARK: Handing a file to the download engine
 
     func videoPressed(url: String, sources: [[String: Any]] = []) {
+        Diagnostics.shared.note("long-press on a video: \(url.prefix(120)), \(sources.count) sizes offered")
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         var url = url
         // The page often plays a low-quality copy by default. If the same video offers several sizes, take the biggest.
@@ -331,6 +332,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     /// On: nothing in the page plays or goes full screen. Off: the page is back to normal.
     func setMediaSuspended(_ on: Bool) {
+        Diagnostics.shared.note("page media suspended = \(on)")
         mediaSuspended = on
         if on { webView.pauseAllMediaPlayback { } }
         webView.setAllMediaPlaybackSuspended(on) { }
@@ -360,6 +362,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     func addMedia(url: String, contentType: String) {
         guard !media.contains(where: { $0.url == url }), media.count < 80 else { return }
+        Diagnostics.shared.note("media found (\(contentType.isEmpty ? "no type" : contentType)): \(url.prefix(140))")
         let path = (url.lowercased().split(separator: "?").first.map(String.init) ?? url.lowercased())
         let ct = contentType.lowercased()
         // Only things iOS can actually play: no .ts pieces, WebM, MKV, FLV, Ogg and the like.
@@ -405,6 +408,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
 
     private func blockedOne(_ text: String? = nil, open: URL? = nil) {
         store?.blockedTotal += 1
+        Diagnostics.shared.note("blocked: \(text ?? "silently") \(open?.host ?? "")")
         if let text = text {
             AppState.shared.show(text, actionTitle: open == nil ? nil : "Open anyway") { [weak self] in
                 if let open = open { self?.lastTouch = Date(); self?.webView.load(URLRequest(url: open)) }
@@ -506,6 +510,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        Diagnostics.shared.note("page committed: \(webView.url?.absoluteString.prefix(140) ?? "")")
         if mediaSuspended && !AppState.shared.hasActiveStream { setMediaSuspended(false) }
         setChrome(hidden: false)
         media.removeAll()
@@ -521,11 +526,13 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        Diagnostics.shared.note("navigation failed: \(error.localizedDescription)")
         webView.scrollView.refreshControl?.endRefreshing()
         showError(error, webView: webView)
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Diagnostics.shared.note("page failed to load: \(error.localizedDescription)")
         webView.scrollView.refreshControl?.endRefreshing()
         showError(error, webView: webView)
     }

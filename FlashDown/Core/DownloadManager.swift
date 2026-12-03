@@ -117,6 +117,7 @@ final class DownloadManager: ObservableObject {
         if h["User-Agent"] == nil { h["User-Agent"] = Net.userAgent }
         var item = DownloadItem(url: url.absoluteString, name: Paths.sanitize(name.isEmpty ? "video" : name), headers: h)
         item.isHLS = true
+        Diagnostics.shared.note("download added (stream): \(name) \(url.absoluteString.prefix(140))")
         items.insert(item, at: 0)
         askForNotifications()
         save()
@@ -406,6 +407,7 @@ final class DownloadManager: ObservableObject {
         guard let i = index(id) else { return }
         items[i].state = .failed
         items[i].message = text
+        Diagnostics.shared.note("download failed (\(items[i].name), \(items[i].hls ? "stream" : "file")): \(text)")
         items[i].speed = 0
         if !keepChunks { items[i].chunks = nil }
         save()

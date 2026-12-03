@@ -57,6 +57,10 @@ final class BrowserStore: ObservableObject {
         } else {
             history = []
         }
+        for (name, label) in [(UIApplication.didBecomeActiveNotification, "app active"), (UIApplication.didEnterBackgroundNotification, "app in background"),
+                              (UIApplication.didReceiveMemoryWarningNotification, "MEMORY WARNING")] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { _ in Task { @MainActor in Diagnostics.shared.note(label) } }
+        }
         // Leaving the app while a page video plays: float it in Picture in Picture.
         NotificationCenter.default.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
             try? AVAudioSession.sharedInstance().setActive(true)

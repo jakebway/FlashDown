@@ -89,6 +89,7 @@ final class PlayerSession: NSObject, AVPlayerViewControllerDelegate {
             let message = it.error?.localizedDescription
             Task { @MainActor in
                 guard let self = self else { return }
+                Diagnostics.shared.note("player item status \(status.rawValue) \(message ?? "")")
                 if status == .failed {
                     self.finish()
                     AppState.shared.show(message ?? "iOS can't play this video.")
@@ -200,6 +201,7 @@ extension AppState {
     }
 
     func play(_ url: URL, title: String, headers: [String: String] = [:], start: Double = 0) {
+        Diagnostics.shared.note("our player requested: \(url.isFileURL ? "file" : url.absoluteString.prefix(140)) start \(start)")
         guard let top = Presenter.top() else { return }
         if hasActiveStream { return }
         BrowserStore.shared.tabs.forEach { $0.setMediaSuspended(true) }

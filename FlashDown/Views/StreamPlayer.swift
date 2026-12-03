@@ -239,6 +239,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
             let failed = item.status == .failed
             let message = item.error?.localizedDescription
             Task { @MainActor in
+                Diagnostics.shared.note("our player item status \(item.status.rawValue) \(message ?? "")")
                 guard let self = self, failed else { return }
                 AppState.shared.show(message ?? "iOS can't play this video.")
                 self.closeTapped()
@@ -365,6 +366,7 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
     // MARK: Picture in Picture
 
     func pictureInPictureControllerWillStartPictureInPicture(_ c: AVPictureInPictureController) {
+        Diagnostics.shared.note("our player: PiP will start, manual \(manualPiP)")
         // Leaving the app starts it automatically and the player stays put; the button tucks the player away too.
         guard manualPiP else { return }
         manualPiP = false
@@ -377,7 +379,11 @@ final class StreamPlayerViewController: UIViewController, AVPictureInPictureCont
         restoring = true
         if presentingViewController == nil, let top = Presenter.top() { top.present(self, animated: true) { done(true) } } else { done(true) }
     }
+    func pictureInPictureController(_ c: AVPictureInPictureController, failedToStartPictureInPictureWithError error: Error) {
+        Diagnostics.shared.note("our player: PiP failed: \(error.localizedDescription)")
+    }
     func pictureInPictureControllerDidStopPictureInPicture(_ c: AVPictureInPictureController) {
+        Diagnostics.shared.note("our player: PiP stopped")
         pipStarting = false
         // Closing the floating window ends playback, as in YouTube; returning to the app (restore) keeps it.
         if !restoring && UIApplication.shared.applicationState != .background { teardown(); if presentingViewController != nil { dismiss(animated: false) } }

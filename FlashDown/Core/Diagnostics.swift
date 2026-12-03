@@ -37,6 +37,12 @@ final class Diagnostics {
     /// Everything in one block of text.
     func report() async -> String {
         var out = ["FlashDown diagnostics", "Device: \(UIDevice.current.model), iOS \(UIDevice.current.systemVersion), screen \(Int(UIScreen.main.bounds.width))x\(Int(UIScreen.main.bounds.height))"]
+        let info = Bundle.main.infoDictionary
+        out.append("App version \(info?["CFBundleShortVersionString"] ?? "?") (\(info?["CFBundleVersion"] ?? "?")), up \(Int(Date().timeIntervalSince(started))) s")
+        let free = (try? URL(fileURLWithPath: NSHomeDirectory()).resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]))?.volumeAvailableCapacityForImportantUsage
+        out.append("Thermal \(ProcessInfo.processInfo.thermalState.rawValue), low power \(ProcessInfo.processInfo.isLowPowerModeEnabled), free space \(free.map { Fmt.bytes($0) } ?? "?")")
+        let s = AppSettings.shared
+        out.append("Settings: connections \(s.maxConnections), at once \(s.maxActive), keepAlive \(s.keepAlive), keepAwake \(s.keepAwake), fillStrip \(s.fillStrip), autoHideBars \(s.autoHideBars), engine \(s.engine.rawValue)")
         out.append("Picture in Picture supported: \(AVPictureInPictureController.isPictureInPictureSupported())")
 
         let session = AVAudioSession.sharedInstance()
@@ -49,12 +55,25 @@ final class Diagnostics {
             out.append("\(type(of: w)) level \(Int(w.windowLevel.rawValue)) key \(w.isKeyWindow) hidden \(w.isHidden) alpha \(w.alpha): \(chain.joined(separator: " > "))")
         }
 
+        out.append("\nTabs")
+        for t in BrowserStore.shared.tabs {
+            out.append("\(t.id == BrowserStore.shared.currentID ? "*" : "-") \(t.isPrivate ? "private " : "")\(t.title.prefix(40)) | \(t.url?.absoluteString.prefix(120) ?? "none")")
+        }
+        out.append("\nDownloads (latest 12)")
+        for d in DownloadManager.shared.items.prefix(12) {
+            out.append("\(d.name.prefix(40)) | \(d.state) \(Fmt.bytes(d.received))/\(Fmt.bytes(d.total)) \(d.hls ? "stream" : "file") \(d.message)")
+        }
         if let tab = BrowserStore.shared.current {
+            out.append("\nMedia the page revealed")
+            for m in tab.media { out.append("\(m.kind.rawValue) | \(m.title.prefix(40)) | \(m.url.prefix(160))") }
             out.append("\nPage: \(tab.url?.absoluteString ?? "none")")
             out.append("Full screen state \(tab.webView.fullscreenState.rawValue), media suspended \(tab.mediaSuspended), our player open \(AppState.shared.hasActiveStream), downloadable media found \(tab.media.count)")
             out.append("Videos on the page: " + (await pageVideos(in: tab.webView)))
         }
 
+ for w in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap({ $0.windows }) where !String(describing: type(of: w)).contains("TextEffects") {
+            snapshot("window now: \(type(of: w))", of: w)
+        }
         out.append("\nTimeline\n" + events.joined(separator: "\n"))
         out.append("\nView trees\n" + snapshots.joined(separator: "\n\n"))
         return out.joined(separator: "\n")
