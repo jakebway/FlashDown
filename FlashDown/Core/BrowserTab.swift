@@ -285,7 +285,7 @@ final class BrowserTab: NSObject, ObservableObject, Identifiable, WKNavigationDe
         }
         for delay in [0.3, 0.7, 1.2, 2.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-                DownloadOverlay.attachTopmost { [weak self] in self?.downloadCurrentVideo() }
+                DownloadOverlay.attachTopmost(force: delay == 2.0) { [weak self] in self?.downloadCurrentVideo() }
             }
         }
     }

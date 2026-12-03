@@ -444,7 +444,9 @@ enum DownloadOverlay {
     private static let tag = 7788
 
     /// Finds the window that is showing a full-screen video (WebKit may use its own window) and attaches the button there.
-    static func attachTopmost(action: @escaping () -> Void) {
+    /// `force` is for the last attempt after the page reported full screen: if the player can't be recognised by name,
+    /// the button goes on whatever is topmost anyway.
+    static func attachTopmost(force: Bool = false, action: @escaping () -> Void) {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
             .flatMap { $0.windows }.filter { !$0.isHidden && $0.alpha > 0 }
         let main = windows.first(where: { $0.isKeyWindow }) ?? windows.first
@@ -452,9 +454,9 @@ enum DownloadOverlay {
            top.windowLevel.rawValue > (main?.windowLevel.rawValue ?? 0) {
             var vc = top.rootViewController
             while let next = vc?.presentedViewController { vc = next }
-            if let v = vc?.view ?? Optional(top), isPlayerHost(v) || vc == nil { attach(to: v, action: action) }
-        } else if let host = Presenter.top(), !(host is FDPlayerViewController), isPlayerHost(host.view) {
-            attach(to: host.view, action: action)
+            if let v = vc?.view ?? Optional(top), force || isPlayerHost(v) || vc == nil { attach(to: v, action: action, forced: force) }
+        } else if let host = Presenter.top(), !(host is FDPlayerViewController), force || isPlayerHost(host.view) {
+            attach(to: host.view, action: action, forced: force)
         }
     }
 
@@ -491,7 +493,7 @@ enum DownloadOverlay {
         b.configuration = cfg
     }
 
-    static func attach(to view: UIView, action: @escaping () -> Void) {
+    static func attach(to view: UIView, action: @escaping () -> Void, forced: Bool = false) {
         if let old = view.viewWithTag(tag) { old.alpha = 1; view.bringSubviewToFront(old); return }
         let b = UIButton(type: .system)
         b.tag = tag
@@ -504,7 +506,7 @@ enum DownloadOverlay {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { style(b, done: false) }
         }, for: .touchUpInside)
         view.addSubview(b)
-        Sync(button: b, host: view).start()
+        Sync(button: b, host: view, forced: forced).start()
     }
 
     /// Keeps the button sitting in the player's own top control row, and fading in and out with those controls.
@@ -513,7 +515,8 @@ enum DownloadOverlay {
         weak var button: UIButton?
         weak var host: UIView?
         private var timer: Timer?
-        init(button: UIButton, host: UIView) { self.button = button; self.host = host }
+        private let forced: Bool
+        init(button: UIButton, host: UIView, forced: Bool) { self.button = button; self.host = host; self.forced = forced }
 
         func start() {
             tick()
@@ -551,7 +554,7 @@ enum DownloadOverlay {
             guard let b = button, let host = host, b.superview != nil, host.window != nil else {
                 button?.removeFromSuperview(); timer?.invalidate(); return
             }
-            if !DownloadOverlay.isPlayerHost(host) && !(host is UIWindow) {
+            if !forced && !DownloadOverlay.isPlayerHost(host) && !(host is UIWindow) {
                 b.removeFromSuperview(); timer?.invalidate(); return
             }
             host.bringSubviewToFront(b)
